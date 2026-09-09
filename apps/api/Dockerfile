@@ -83,6 +83,11 @@ COPY --from=builder --chown=appuser:appuser /app/packages/permissions ./packages
 # Fail the build early if the runtime dependency layout is broken on the target architecture
 RUN cd /app/apps/api && node -e "const fs=require('fs');for(const m of ['bcryptjs','hono','pg','drizzle-orm','better-auth','ioredis','valibot','octokit','@modelcontextprotocol/sdk']){fs.accessSync('node_modules/'+m+'/package.json')}"
 
+# The workspace packages are compiled, not installed, so assert their entrypoints
+# actually emitted. Without this a stale build cache yields declarations only and
+# the failure surfaces as ERR_MODULE_NOT_FOUND at container start.
+RUN node -e "const fs=require('fs');for(const p of ['email','permissions']){fs.accessSync('/app/packages/'+p+'/dist/index.js')}"
+
 # Switch to non-root user
 USER appuser
 WORKDIR /app/apps/api
