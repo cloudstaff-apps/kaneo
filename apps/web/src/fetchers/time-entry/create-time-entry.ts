@@ -9,12 +9,16 @@ async function createTimeEntry({
   taskId,
   description,
   startTime,
+  endTime,
 }: CreateTimeEntryRequest) {
   const response = await client["time-entry"].$post({
     json: {
       taskId,
       description,
       startTime,
+      // Omitting endTime starts an open-ended entry the API treats as still
+      // running, so it has to be forwarded for a closed manual log.
+      endTime,
     },
   });
 

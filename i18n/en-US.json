@@ -2022,6 +2022,21 @@
 				"deleteRow": "Delete row",
 				"deleteTable": "Delete table"
 			}
+		},
+		"timeLog": {
+			"title": "Time",
+			"log": "Log",
+			"durationLabel": "Time spent",
+			"durationPlaceholder": "2h 30m",
+			"noteLabel": "What did you work on?",
+			"notePlaceholder": "Add a note (optional)",
+			"invalid": "Try 2h, 30m, 1h 30m or 90",
+			"logged": "Logged {{duration}}",
+			"failed": "Failed to log time",
+			"empty": "No time logged yet",
+			"running": "Running",
+			"you": "You",
+			"unknownUser": "Unknown user"
 		}
 	},
 	"invitations": {
