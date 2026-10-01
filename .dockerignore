@@ -3,13 +3,11 @@
 .turbo
 **/.next
 **/.turbo
+**/.cache
+**/*.tsbuildinfo
 **/coverage
 **/dist
 **/node_modules
-# dist is stripped from the build context, so a stale incremental-build cache
-# would tell tsc its outputs already exist and it would emit nothing.
-**/.cache
-**/*.tsbuildinfo
 .env
 .env.*
 !apps/web/.env.production

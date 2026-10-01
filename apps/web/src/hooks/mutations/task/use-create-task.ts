@@ -16,6 +16,8 @@ function useCreateTask() {
       startDate,
       dueDate,
       priority,
+      customFields,
+      draftAssetIds,
     }: CreateTaskRequest) =>
       createTask(
         title,
@@ -26,10 +28,15 @@ function useCreateTask() {
         startDate ? new Date(startDate) : undefined,
         dueDate ? new Date(dueDate) : undefined,
         priority,
+        customFields,
+        draftAssetIds,
       ),
     onSuccess: (_data, variables) => {
       void queryClient.invalidateQueries({
         queryKey: ["tasks", variables.projectId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["custom-field-values", variables.projectId],
       });
     },
   });

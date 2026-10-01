@@ -1,4 +1,4 @@
-import { useLocation } from "@tanstack/react-router";
+import { useLocation, useParams } from "@tanstack/react-router";
 import { produce } from "immer";
 import {
   CalendarIcon,
@@ -13,6 +13,12 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import TaskDescriptionEditor from "@/components/task/task-description-editor";
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -33,6 +39,16 @@ import {
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import {
+  Combobox,
+  ComboboxChips,
+  ComboboxChipsInput,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxPopup,
+  ComboboxValue,
+} from "@/components/ui/combobox";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -46,16 +62,29 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@/components/ui/preview-card";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import useCreateLabel from "@/hooks/mutations/label/use-create-label";
 import useCreateTask from "@/hooks/mutations/task/use-create-task";
-import { useDeleteTask } from "@/hooks/mutations/task/use-delete-task";
-import { useUpdateTask } from "@/hooks/mutations/task/use-update-task";
+import useGetCustomFieldsByProject from "@/hooks/queries/custom-field/use-get-custom-fields-by-project";
 import useGetLabelsByWorkspace from "@/hooks/queries/label/use-get-labels-by-workspace";
 import useGetProjects from "@/hooks/queries/project/use-get-projects";
 import useActiveWorkspace from "@/hooks/queries/workspace/use-active-workspace";
 import { useGetActiveWorkspaceUsers } from "@/hooks/queries/workspace-users/use-get-active-workspace-users";
 import { useWorkspacePermission } from "@/hooks/use-workspace-permission";
 import { cn } from "@/lib/cn";
+import { uploadDraftAsset } from "@/lib/upload-draft-asset";
 import { formatDateMedium } from "@/lib/format";
 import { getInitials } from "@/lib/get-initials";
 import { resolveLabelColor } from "@/lib/label-color";
@@ -95,6 +124,27 @@ type Label = {
 
 type PopoverStep = "select" | "color";
 
+type CustomFieldType =
+  | "text"
+  | "number"
+  | "date"
+  | "dropdown"
+  | "boolean"
+  | "multiselect";
+
+type CustomFieldDefinition = {
+  id: string;
+  projectId: string;
+  name: string;
+  type: CustomFieldType;
+  required: boolean;
+  defaultValue: string | null;
+  options: string[] | null;
+  position: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
 function normalizeTask(
   task: Partial<Task> &
     Pick<Task, "id" | "title" | "status" | "projectId" | "createdAt">,
@@ -116,7 +166,7 @@ function normalizeTask(
   };
 }
 
-function CreateTaskModal({
+function CreateTaskModalContent({
   open,
   onClose,
   status,
@@ -200,7 +250,6 @@ function CreateTaskModal({
   const [dueDate, setDueDate] = useState<Date | undefined>(undefined);
   const [createMore, setCreateMore] = useState(false);
   const [labels, setLabels] = useState<Label[]>([]);
-  const [draftTask, setDraftTask] = useState<Task | null>(null);
   const [discardConfirmationOpen, setDiscardConfirmationOpen] = useState(false);
 
   const [labelsOpen, setLabelsOpen] = useState(false);
@@ -213,22 +262,55 @@ function CreateTaskModal({
     location.pathname.match(/\/project\/([^/]+)/)?.[1] ?? null;
   const explicitProjectId = projectId || routeProjectId || "";
   const [selectedProjectId, setSelectedProjectId] = useState("");
-  const resolvedProjectId =
-    explicitProjectId || selectedProjectId || project?.id || "";
   const { data: workspaceProjects } = useGetProjects({
     workspaceId: workspace?.id || "",
   });
-  const resolvedProject = explicitProjectId
-    ? project
-    : (workspaceProjects?.find((p) => p.id === resolvedProjectId) ?? null);
+  // Only a project from this workspace's query may receive new content.
+  // The global project store can still contain the last visited workspace.
+  const resolvedProject = workspaceProjects?.find(
+    (candidate) => candidate.id === (explicitProjectId || selectedProjectId),
+  );
+  const resolvedProjectId = resolvedProject?.id ?? "";
 
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const draftCreationPromiseRef = useRef<Promise<Task> | null>(null);
+  const stagedAssetsRef = useRef<string[]>([]);
+  const pendingUploadsRef = useRef(0);
+  const activeRef = useRef(true);
+  const submittingRef = useRef(false);
+  const [isPreparingDraft, setIsPreparingDraft] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [editorVersion, setEditorVersion] = useState(0);
   const didSubmitRef = useRef(false);
 
   const { mutateAsync: createTask } = useCreateTask();
-  const { mutateAsync: updateTask } = useUpdateTask();
-  const { mutateAsync: deleteTask } = useDeleteTask();
+
+  const { data: rawCustomFields } = useGetCustomFieldsByProject(
+    resolvedProjectId,
+  ) as { data: CustomFieldDefinition[] | undefined };
+
+  const customFields = useMemo(() => rawCustomFields ?? [], [rawCustomFields]);
+
+  const [customFieldValues, setCustomFieldValues] = useState<
+    Record<string, string>
+  >({});
+
+  const handleCustomFieldChange = (fieldId: string, value: string) => {
+    setCustomFieldValues((prev) => ({
+      ...prev,
+      [fieldId]: value,
+    }));
+  };
+
+  useEffect(() => {
+    setCustomFieldValues((previousValues) =>
+      Object.fromEntries(
+        customFields.map((field) => [
+          field.id,
+          previousValues[field.id] ?? field.defaultValue ?? "",
+        ]),
+      ),
+    );
+  }, [customFields]);
 
   const filteredLabels = (() => {
     const searchFiltered = workspaceLabels.filter((label) =>
@@ -252,45 +334,50 @@ function CreateTaskModal({
       (label) => label.name.toLowerCase() === searchValue.toLowerCase(),
     );
 
-  const hasUnsavedChanges = Boolean(
-    title.trim() ||
-      description.trim() ||
-      priority !== "no-priority" ||
-      assigneeId ||
-      startDate ||
-      dueDate ||
-      selectedProjectId ||
-      labels.length > 0 ||
-      draftTask,
+  const buildDefaultCustomFieldValues = useCallback(() => {
+    return customFields.reduce<Record<string, string>>((acc, field) => {
+      acc[field.id] = field.defaultValue ?? "";
+      return acc;
+    }, {});
+  }, [customFields]);
+
+  const hasCustomFieldChanges = Object.entries(customFieldValues).some(
+    ([fieldId, value]) => {
+      const field = customFields.find((f) => f.id === fieldId);
+      const defaultValue = field?.defaultValue ?? "";
+      return value !== defaultValue;
+    },
   );
 
-  const closeAndReset = () => {
-    const shouldDeleteDraft = draftTask && !didSubmitRef.current;
+  const hasUnsavedChanges = Boolean(
+    title.trim() ||
+    description.trim() ||
+    priority !== "no-priority" ||
+    assigneeId ||
+    startDate ||
+    dueDate ||
+    selectedProjectId ||
+    labels.length > 0 ||
+    stagedAssetsRef.current.length > 0 ||
+    hasCustomFieldChanges,
+  );
 
-    setDiscardConfirmationOpen(false);
-    setTitle("");
-    setDescription("");
-    setPriority("no-priority");
-    setAssigneeId("");
-    setStartDate(undefined);
-    setDueDate(undefined);
-    setSelectedProjectId("");
-    setCreateMore(false);
-    setLabels([]);
-    setLabelsStep("select");
-    setSearchValue("");
-    setSelectedColor("gray");
-    setNewLabelName("");
-    draftCreationPromiseRef.current = null;
-    didSubmitRef.current = false;
-    setDraftTask(null);
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
+
+  const handleClose = () => {
+    activeRef.current = false;
+
     onClose();
+  };
 
-    if (shouldDeleteDraft) {
-      void deleteTask(draftTask.id).catch(() => {
-        // ignore cleanup failures for abandoned empty drafts
-      });
-    }
+  const closeAndReset = () => {
+    setDiscardConfirmationOpen(false);
+    handleClose();
   };
 
   const handleOpenChange = (nextOpen: boolean) => {
@@ -306,7 +393,7 @@ function CreateTaskModal({
 
   const syncTaskIntoProject = useCallback(
     (task: Task) => {
-      if (!project) return;
+      if (!activeRef.current || project?.id !== task.projectId) return;
 
       const updatedProject = produce(project, (draft) => {
         let existingTask:
@@ -359,96 +446,67 @@ function CreateTaskModal({
     [project, setProject, workspaceUsers?.members],
   );
 
-  const ensureDraftTask = useCallback(async () => {
-    if (draftTask) {
-      return draftTask.id;
-    }
-
-    if (draftCreationPromiseRef.current) {
-      const pendingTask = await draftCreationPromiseRef.current;
-      return pendingTask.id;
-    }
-
-    if (!resolvedProjectId) {
-      toast.error(t("common:modals.createTask.chooseProjectForImages"));
-      return null;
-    }
-
-    const draftStatus = "planned";
-    const draftPromise = createTask({
-      title: title.trim() || t("common:modals.createTask.untitledTask"),
-      description: description.trim() || "",
-      userId: assigneeId,
-      priority,
-      projectId: resolvedProjectId,
-      startDate: startDate ? startDate.toISOString() : undefined,
-      dueDate: dueDate ? dueDate.toISOString() : undefined,
-      status: draftStatus,
-    }).then((task) => normalizeTask(task));
-
-    draftCreationPromiseRef.current = draftPromise;
-
-    try {
-      const createdTask = await draftPromise;
-      setDraftTask(createdTask);
-      return createdTask.id;
-    } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : t("common:modals.createTask.prepareTaskError"),
-      );
-      return null;
-    } finally {
-      draftCreationPromiseRef.current = null;
-    }
-  }, [
-    assigneeId,
-    createTask,
-    description,
-    draftTask,
-    startDate,
-    dueDate,
-    priority,
-    resolvedProjectId,
-    title,
-    t,
-  ]);
+  const stageAsset = useCallback(
+    async (file: File) => {
+      if (!activeRef.current || submittingRef.current || !resolvedProjectId) {
+        throw new Error(t("common:modals.createTask.chooseProjectForImages"));
+      }
+      pendingUploadsRef.current += 1;
+      setIsPreparingDraft(true);
+      try {
+        const asset = await uploadDraftAsset(resolvedProjectId, file);
+        if (!activeRef.current)
+          throw new Error(t("common:modals.createTask.prepareTaskError"));
+        stagedAssetsRef.current.push(asset.id);
+        return asset;
+      } finally {
+        pendingUploadsRef.current -= 1;
+        if (activeRef.current)
+          setIsPreparingDraft(pendingUploadsRef.current > 0);
+      }
+    },
+    [resolvedProjectId, t],
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !resolvedProjectId || !workspace?.id) return;
+    if (
+      !activeRef.current ||
+      submittingRef.current ||
+      pendingUploadsRef.current > 0 ||
+      !canCreateTaskCapability ||
+      !title.trim() ||
+      !resolvedProjectId ||
+      !workspace?.id
+    )
+      return;
 
+    submittingRef.current = true;
+    setIsSubmitting(true);
     try {
       const taskStatus = status ?? "to-do";
       didSubmitRef.current = true;
-
-      const savedTask = draftTask
-        ? normalizeTask(
-            await updateTask({
-              ...draftTask,
-              title: title.trim(),
-              description: description.trim() || "",
-              userId: assigneeId || null,
-              status: taskStatus,
-              priority,
-              startDate: startDate ? startDate.toISOString() : null,
-              dueDate: dueDate ? dueDate.toISOString() : null,
-              projectId: resolvedProjectId,
-            }),
-          )
-        : normalizeTask(
-            await createTask({
-              title: title.trim(),
-              description: description.trim() || "",
-              userId: assigneeId,
-              priority,
-              projectId: resolvedProjectId,
-              startDate: startDate ? startDate.toISOString() : undefined,
-              dueDate: dueDate ? dueDate.toISOString() : undefined,
-              status: taskStatus,
-            }),
-          );
+      const savedTask = normalizeTask(
+        await createTask({
+          title: title.trim(),
+          description: description.trim() || "",
+          userId: assigneeId,
+          priority,
+          projectId: resolvedProjectId,
+          startDate: startDate ? startDate.toISOString() : undefined,
+          dueDate: dueDate ? dueDate.toISOString() : undefined,
+          status: taskStatus,
+          draftAssetIds: stagedAssetsRef.current.filter((id) =>
+            description.includes(`/asset/${id}`),
+          ),
+          customFields: Object.entries(customFieldValues)
+            .filter(([_, value]) => value.trim() !== "")
+            .map(([fieldId, value]) => ({
+              fieldId,
+              value,
+            })),
+        }),
+      );
 
       for (const label of labels) {
         try {
@@ -463,13 +521,10 @@ function CreateTaskModal({
         }
       }
 
-      setDraftTask(savedTask);
+      stagedAssetsRef.current = [];
+      if (!activeRef.current) return;
       syncTaskIntoProject(savedTask);
-      toast.success(
-        draftTask
-          ? t("common:modals.createTask.successUpdated")
-          : t("common:modals.createTask.successCreated"),
-      );
+      toast.success(t("common:modals.createTask.successCreated"));
 
       if (createMore) {
         setTitle("");
@@ -483,19 +538,27 @@ function CreateTaskModal({
         setSearchValue("");
         setSelectedColor("gray");
         setNewLabelName("");
-        draftCreationPromiseRef.current = null;
+        stagedAssetsRef.current = [];
+        setEditorVersion((version) => version + 1);
         didSubmitRef.current = false;
-        setDraftTask(null);
+
+        setCustomFieldValues(buildDefaultCustomFieldValues());
       } else {
         closeAndReset();
       }
     } catch (error) {
       didSubmitRef.current = false;
+      if (!activeRef.current) {
+        return;
+      }
       toast.error(
         error instanceof Error
           ? error.message
           : t("common:modals.createTask.createError"),
       );
+    } finally {
+      submittingRef.current = false;
+      if (activeRef.current) setIsSubmitting(false);
     }
   };
 
@@ -628,6 +691,242 @@ function CreateTaskModal({
     setLabels(labels.filter((l) => l.name !== labelName));
   };
 
+  const renderCustomFieldInput = (field: CustomFieldDefinition) => {
+    const value = customFieldValues[field.id] ?? "";
+
+    switch (field.type) {
+      case "dropdown": {
+        const options = field.options || [];
+
+        return (
+          <Select
+            value={value}
+            onValueChange={(val) =>
+              handleCustomFieldChange(field.id, val as string)
+            }
+          >
+            <SelectTrigger className="h-9 w-full text-sm bg-background">
+              <SelectValue
+                placeholder={t(
+                  "common:modals.createTask.selectOptionPlaceholder",
+                  "Select an option",
+                )}
+              />
+            </SelectTrigger>
+            <SelectContent>
+              {options.map((opt) => (
+                <SelectItem key={opt} value={opt}>
+                  <span className="block max-w-50 truncate">{opt}</span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        );
+      }
+
+      case "date":
+        return (
+          <Input
+            type="date"
+            value={value}
+            onChange={(e) => handleCustomFieldChange(field.id, e.target.value)}
+            required={field.required}
+            className="h-9 w-full text-sm bg-background"
+          />
+        );
+
+      case "number":
+        return (
+          <Input
+            type="number"
+            value={value}
+            onChange={(e) => handleCustomFieldChange(field.id, e.target.value)}
+            placeholder={field.defaultValue || ""}
+            required={field.required}
+            className="h-9 w-full text-sm bg-background"
+          />
+        );
+
+      case "boolean":
+        return (
+          <div className="flex h-9 w-full items-center justify-between rounded-md border border-input bg-background px-3 text-sm">
+            <span className="text-sm text-foreground capitalize">{value}</span>
+
+            <Switch
+              checked={value === "true"}
+              onCheckedChange={(checked) =>
+                handleCustomFieldChange(field.id, checked ? "true" : "false")
+              }
+            />
+          </div>
+        );
+
+      case "multiselect": {
+        const selectedValues: string[] = (() => {
+          if (!value) return [];
+          try {
+            const parsed = JSON.parse(value);
+            return Array.isArray(parsed) ? parsed : [];
+          } catch {
+            return value.split(",").filter((v) => v.length > 0);
+          }
+        })();
+        const MAX_VISIBLE_CHIPS = 3;
+
+        return (
+          <Combobox
+            multiple={true}
+            autoHighlight
+            items={Array.from(new Set(field.options ?? []))}
+            value={selectedValues}
+            onValueChange={(val) =>
+              handleCustomFieldChange(field.id, JSON.stringify(val))
+            }
+          >
+            <ComboboxChips className="h-9 w-full flex-[2_0_0] select-none cursor-default text-sm disabled:opacity-50">
+              <ComboboxValue>
+                {(values: string[]) => {
+                  const visibleChips = values.slice(0, MAX_VISIBLE_CHIPS);
+                  const hiddenCount = values.length - MAX_VISIBLE_CHIPS;
+
+                  return (
+                    <>
+                      {visibleChips.map((value) => (
+                        <div
+                          key={value}
+                          className={cn(
+                            "min-w-0 max-w-full flex-1 shrink basis-0",
+                            "inline-flex items-center overflow-hidden",
+                            "rounded-md bg-secondary px-1.5 py-0.5",
+                            "select-none cursor-default",
+                          )}
+                        >
+                          <span className="block min-w-0 max-w-full truncate text-xs text-secondary-foreground">
+                            {value}
+                          </span>
+                        </div>
+                      ))}
+                      {values.length > MAX_VISIBLE_CHIPS && (
+                        <HoverCard>
+                          <HoverCardTrigger asChild>
+                            <button
+                              type="button"
+                              className="shrink-0 inline-flex items-center gap-1 text-xs font-medium cursor-pointer text-foreground/50 pe-1"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                e.preventDefault();
+                              }}
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                e.preventDefault();
+                              }}
+                            >
+                              {t("settings:customFields.moreOptions", {
+                                hiddenCount,
+                              })}
+                            </button>
+                          </HoverCardTrigger>
+
+                          <HoverCardContent
+                            side="top"
+                            align="start"
+                            className="flex max-w-xs flex-wrap gap-1"
+                          >
+                            <div className="space-y-1.5">
+                              <div className="text-xs font-medium text-muted-foreground">
+                                {t(
+                                  "settings:customFields.availableOptions",
+                                  "Available options",
+                                )}
+                              </div>
+
+                              <div className="flex min-w-0 max-h-48 flex-wrap gap-x-1.5 gap-y-1.5 overflow-y-auto overflow-x-hidden">
+                                {values
+                                  .slice(MAX_VISIBLE_CHIPS)
+                                  .map((value) => (
+                                    <div
+                                      key={value}
+                                      className={cn(
+                                        "min-w-0 max-w-full",
+                                        "inline-flex items-center overflow-hidden",
+                                        "rounded bg-secondary px-1.5 py-0.5",
+                                        "select-none cursor-default",
+                                      )}
+                                    >
+                                      <span className="block min-w-0 max-w-[13rem] truncate text-xs">
+                                        {value}
+                                      </span>
+                                    </div>
+                                  ))}
+                              </div>
+                            </div>
+                          </HoverCardContent>
+                        </HoverCard>
+                      )}
+
+                      <ComboboxChipsInput
+                        className={cn(
+                          "min-w-0 flex-1 caret-transparent",
+                          values.length > 0 && "hidden",
+                          "pointer-events-none",
+                          "placeholder:text-foreground/50",
+                          "text-transparent",
+                        )}
+                        placeholder={
+                          new Set(field.options ?? []).size === 0
+                            ? t(
+                                "settings:customFields.noOptionsPlaceholder",
+                                "No options",
+                              )
+                            : values.length === 0
+                              ? t(
+                                  "settings:customFields.defaultValuePlaceholder",
+                                  "Default value",
+                                )
+                              : undefined
+                        }
+                      />
+                    </>
+                  );
+                }}
+              </ComboboxValue>
+            </ComboboxChips>
+
+            <ComboboxPopup>
+              <ComboboxEmpty>
+                {t("settings:customFields.noOptionsPlaceholder", "No options")}
+              </ComboboxEmpty>
+
+              <ComboboxList>
+                {(option: string) => (
+                  <ComboboxItem
+                    className="min-w-0 max-w-full"
+                    key={`field_option_${option}`}
+                    value={option}
+                  >
+                    <span className="block max-w-50 truncate">{option}</span>
+                  </ComboboxItem>
+                )}
+              </ComboboxList>
+            </ComboboxPopup>
+          </Combobox>
+        );
+      }
+
+      default:
+        return (
+          <Input
+            type="text"
+            value={value}
+            onChange={(e) => handleCustomFieldChange(field.id, e.target.value)}
+            placeholder={field.defaultValue || ""}
+            required={field.required}
+            className="h-9 w-full text-sm bg-background"
+          />
+        );
+    }
+  };
+
   // Defense-in-depth: if the user lacks task-create permission, don't render
   // the modal even if a stale trigger somehow opens it (e.g., keyboard
   // shortcut after the capability has changed).
@@ -676,15 +975,73 @@ function CreateTaskModal({
 
             <div className="min-h-[200px]">
               <TaskDescriptionEditor
+                key={editorVersion}
                 value={description}
                 onChange={setDescription}
                 placeholder={t(
                   "common:modals.createTask.descriptionPlaceholder",
                 )}
-                taskId={draftTask?.id}
-                ensureTaskId={ensureDraftTask}
+                uploadAsset={stageAsset}
               />
             </div>
+
+            {customFields.length > 0 && (
+              <div className="mt-2">
+                <Accordion
+                  key={resolvedProjectId}
+                  className="w-full"
+                  defaultValue={
+                    customFields.some((field) => field.required)
+                      ? ["custom-fields"]
+                      : []
+                  }
+                >
+                  <AccordionItem
+                    value="custom-fields"
+                    className="rounded-lg border border-border bg-sidebar/30 px-4"
+                  >
+                    <AccordionTrigger className="py-4 hover:no-underline">
+                      <div className="flex items-center gap-2 text-left">
+                        <span className="text-sm font-semibold text-foreground">
+                          {t("tasks:common.customFields")}
+                        </span>
+                        <span className="rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                          {customFields.length}
+                        </span>
+                      </div>
+                    </AccordionTrigger>
+
+                    <AccordionContent className="pb-4">
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="space-y-4 pt-4 border-t border-border sm:col-span-2">
+                          <div className="grid gap-4 sm:grid-cols-2">
+                            {customFields.map((field) => (
+                              <div
+                                key={`custom-field_${field.id}`}
+                                className="space-y-1.5"
+                              >
+                                <label
+                                  htmlFor={`custom-field_${field.id}`}
+                                  className="text-xs font-medium text-muted-foreground flex items-center gap-1"
+                                >
+                                  {field.name}
+                                  {field.required && (
+                                    <span className="text-destructive">*</span>
+                                  )}
+                                </label>
+                                <div className="w-full">
+                                  {renderCustomFieldInput(field)}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </AccordionContent>
+                  </AccordionItem>
+                </Accordion>
+              </div>
+            )}
 
             {labels.length > 0 && (
               <div className="flex flex-wrap mb-2">
@@ -735,9 +1092,20 @@ function CreateTaskModal({
                           key={workspaceProject.id}
                           type="button"
                           className="w-full flex items-center gap-2 px-2 py-1.5 text-sm hover:bg-accent/50 text-left transition-colors h-8"
-                          onClick={() =>
-                            setSelectedProjectId(workspaceProject.id)
+                          disabled={
+                            isPreparingDraft ||
+                            stagedAssetsRef.current.length > 0 ||
+                            isSubmitting
                           }
+                          onClick={() => {
+                            if (
+                              pendingUploadsRef.current === 0 &&
+                              stagedAssetsRef.current.length === 0 &&
+                              !submittingRef.current
+                            ) {
+                              setSelectedProjectId(workspaceProject.id);
+                            }
+                          }}
                         >
                           <span className="text-sm truncate">
                             {workspaceProject.name}
@@ -1124,11 +1492,19 @@ function CreateTaskModal({
             </Button>
             <Button
               type="submit"
-              disabled={!title.trim()}
+              disabled={
+                !title.trim() ||
+                !resolvedProjectId ||
+                isSubmitting ||
+                isPreparingDraft
+              }
+              aria-busy={isPreparingDraft || isSubmitting}
               size="sm"
               className="disabled:opacity-50"
             >
-              {t("common:modals.createTask.createButton")}
+              {isPreparingDraft
+                ? t("activity:comment.editor.uploadingFile")
+                : t("common:modals.createTask.createButton")}
             </Button>
           </DialogFooter>
         </form>
@@ -1165,6 +1541,31 @@ function CreateTaskModal({
         </AlertDialogContent>
       </AlertDialog>
     </Dialog>
+  );
+}
+
+function CreateTaskModal(props: CreateTaskModalProps) {
+  const { data: workspace } = useActiveWorkspace();
+  const location = useLocation();
+  const routeWorkspaceId = useParams({
+    strict: false,
+    select: (params) =>
+      "workspaceId" in params && typeof params.workspaceId === "string"
+        ? params.workspaceId
+        : undefined,
+  });
+  // useActiveWorkspace may temporarily fall back to the previous organization
+  // while the new route's organization list is loading.
+  if (!props.open || (routeWorkspaceId && routeWorkspaceId !== workspace?.id))
+    return null;
+
+  // Closing or navigating ends the whole editing session, including pending
+  // upload drafts, instead of carrying confidential fields into a new context.
+  return (
+    <CreateTaskModalContent
+      key={JSON.stringify([workspace?.id, location.pathname, props.projectId])}
+      {...props}
+    />
   );
 }
 
