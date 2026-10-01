@@ -205,6 +205,11 @@ export function createApp() {
     "*",
     cors({
       credentials: true,
+      // Without this the spec default is 5 seconds, so practically every
+      // mutation re-runs a preflight. Caching the result for 10 minutes cuts
+      // preflight volume by orders of magnitude, which also shrinks the window
+      // for a proxy or browser extension to mangle one in transit.
+      maxAge: 600,
       origin: (origin) => {
         // Reflecting an arbitrary origin alongside credentials lets any site
         // read authenticated responses, so it stays a development convenience.
