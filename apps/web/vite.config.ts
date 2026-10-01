@@ -93,7 +93,16 @@ export default defineConfig({
     // Generate maps only for private symbolication, then delete after upload.
     // "hidden" alone still writes publicly servable .map files.
     sourcemap: uploadSourceMaps ? "hidden" : false,
-    rollupOptions: {},
+    rollupOptions: {
+      output: {
+        // Rollup names chunks after their source module, which put "admin" in
+        // URLs like /assets/instance-admin-<hash>.js. The ALB in front of this
+        // app 403s any path containing "admin", so those chunks never reached
+        // nginx and the dynamic import failed, taking the whole route down.
+        // Hash-only names keep source filenames out of the URL entirely.
+        chunkFileNames: "assets/[hash].js",
+      },
+    },
     commonjsOptions: {
       include: [/better-auth/, /node_modules/],
       transformMixedEsModules: true,
