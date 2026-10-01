@@ -1,7 +1,14 @@
 @import "tailwindcss";
 /* Cloudstaff design-system tokens (brand colors, surfaces, fonts, radius).
-   Vendored from @cloudstaff-apps/design-system dist/tokens.css. */
-@import "./cs-tokens.css";
+   Vendored from @cloudstaff-apps/design-system dist/tokens.css.
+
+   Imported into its own layer because the DS declares `@layer theme`, which
+   would otherwise merge into Tailwind v4's own `theme` layer — the lowest
+   priority one — while its `@layer foundation` became a new layer ordered
+   after `utilities`. That put the DS light defaults above its dark overrides
+   and made dark mode unreachable no matter what `data-theme` said. Nesting
+   the whole file keeps its internal foundation-then-theme order intact. */
+@import "./cs-tokens.css" layer(cs-design-system);
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 
