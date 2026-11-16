@@ -194,6 +194,24 @@ export async function consumeState<T>(
   return row.payload as T;
 }
 
+// Only a live row is extended, so an expired registration is never revived.
+export async function extendState(
+  kind: OauthStateKind,
+  key: string,
+  expiresAt: Date,
+): Promise<void> {
+  await db
+    .update(mcpOauthStateTable)
+    .set({ expiresAt })
+    .where(
+      and(
+        eq(mcpOauthStateTable.kind, kind),
+        eq(mcpOauthStateTable.key, key),
+        gt(mcpOauthStateTable.expiresAt, new Date()),
+      ),
+    );
+}
+
 export async function deleteExpiredStates(): Promise<void> {
   await sweepExpired(db);
 }

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import db, { schema } from "../../apps/api/src/database";
 import { resetTestDatabase } from "./helpers/database";
@@ -73,5 +74,41 @@ describe("API integration: shared MCP OAuth state", () => {
     await expect(
       thirdReplica.exchangeCode(code, client.clientId, verifier, redirectUri),
     ).resolves.toBeNull();
+  });
+
+  it("keeps a registration that completed a sign-in for longer than a year", async () => {
+    const oauth = await import("../../apps/api/src/mcp/oauth");
+    const redirectUri = "https://client.example/callback";
+    const verifier = "client-ttl-verifier";
+    const codeChallenge = createHash("sha256")
+      .update(verifier)
+      .digest("base64url");
+    const client = await oauth.registerClient({ redirectUris: [redirectUri] });
+    const daysLeft = async () => {
+      const [row] = await db
+        .select({ expiresAt: schema.mcpOauthStateTable.expiresAt })
+        .from(schema.mcpOauthStateTable)
+        .where(eq(schema.mcpOauthStateTable.key, client.clientId));
+      return (row.expiresAt.getTime() - Date.now()) / 86_400_000;
+    };
+    expect(await daysLeft()).toBeLessThanOrEqual(30);
+
+    const userId = randomUUID();
+    await db.insert(schema.userTable).values({
+      id: userId,
+      name: "MCP OAuth test user",
+      email: `${userId}@example.com`,
+      emailVerified: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    const code = await oauth.createAuthCode({
+      clientId: client.clientId,
+      userId,
+      redirectUri,
+      codeChallenge,
+    });
+    await oauth.exchangeCode(code, client.clientId, verifier, redirectUri);
+    expect(await daysLeft()).toBeGreaterThan(365);
   });
 });

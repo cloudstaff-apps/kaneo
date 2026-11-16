@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createId } from "@paralleldrive/cuid2";
 import db from "../database";
 import { sessionTable } from "../database/schema";
-import { consumeState, getState, putState } from "./oauth-store";
+import { consumeState, extendState, getState, putState } from "./oauth-store";
 
 type RegisteredClient = {
   clientId: string;
@@ -25,8 +25,14 @@ export type AuthorizationRequest = {
   state?: string;
 };
 
-// Clients re-register on invalid_client, so the TTL only bounds table growth.
+// MCP clients such as LibreChat keep a dynamic registration for up to a year
+// and re-register only when the token endpoint rejects it. An unknown client_id
+// fails on the authorize page, which the client never sees, so a registration
+// that completes a sign-in outlives the client's copy. Unused registrations
+// expire sooner, so the open registration endpoint cannot hold the capped
+// client table for long.
 const clientTtlMs = 30 * 24 * 60 * 60 * 1000;
+const usedClientTtlMs = 400 * 24 * 60 * 60 * 1000;
 const codeTtlMs = 5 * 60 * 1000;
 const requestTtlMs = 10 * 60 * 1000;
 
@@ -129,6 +135,7 @@ export async function exchangeCode(
     createdAt: new Date(),
     updatedAt: new Date(),
   });
+  await extendState("client", clientId, new Date(Date.now() + usedClientTtlMs));
 
   return { accessToken: sessionToken, expiresIn };
 }
