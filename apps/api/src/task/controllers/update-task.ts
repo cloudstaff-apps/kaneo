@@ -1,5 +1,9 @@
 import { and, eq } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
+import {
+  getCostCenterSummary,
+  resolveCostCenterForUpdate,
+} from "../../cost-center/cost-center-service";
 import db from "../../database";
 import { columnTable, taskTable } from "../../database/schema";
 import { publishEvent } from "../../events";
@@ -9,6 +13,7 @@ import {
   getProjectWorkspaceId,
 } from "../../utils/assert-assignable-user";
 import { assertValidTaskStatus } from "../validate-task-fields";
+import { publishCostCenterChanged } from "./update-task-cost-center";
 
 async function updateTask(
   id: string,
@@ -22,6 +27,7 @@ async function updateTask(
   position: number,
   userId?: string,
   currentUserId?: string,
+  costCenterId?: unknown,
 ) {
   const [existingTask] = await db
     .select({
@@ -29,6 +35,7 @@ async function updateTask(
       description: taskTable.description,
       status: taskTable.status,
       projectId: taskTable.projectId,
+      costCenterId: taskTable.costCenterId,
     })
     .from(taskTable)
     .where(eq(taskTable.id, id))
@@ -45,6 +52,11 @@ async function updateTask(
       message: "Use the task move endpoint to move tasks between projects",
     });
   }
+
+  const resolvedCostCenterId = await resolveCostCenterForUpdate(
+    costCenterId,
+    existingTask.costCenterId,
+  );
 
   await assertValidTaskStatus(status, projectId);
 
@@ -77,6 +89,7 @@ async function updateTask(
       priority,
       position,
       userId: normalizedUserId ?? null,
+      costCenterId: resolvedCostCenterId,
     })
     .where(eq(taskTable.id, id))
     .returning();
@@ -105,6 +118,19 @@ async function updateTask(
     });
   }
 
+  const costCenter = await getCostCenterSummary(updatedTask.costCenterId);
+
+  if (existingTask.costCenterId !== updatedTask.costCenterId) {
+    await publishCostCenterChanged({
+      taskId: updatedTask.id,
+      projectId: updatedTask.projectId,
+      title: updatedTask.title,
+      userId: currentUserId,
+      oldCostCenterId: existingTask.costCenterId,
+      newCostCenter: costCenter,
+    });
+  }
+
   await publishEvent("task.updated", {
     taskId: updatedTask.id,
     projectId: updatedTask.projectId,
@@ -119,7 +145,7 @@ async function updateTask(
     }).catch(() => {});
   }
 
-  return updatedTask;
+  return { ...updatedTask, costCenter };
 }
 
 export default updateTask;

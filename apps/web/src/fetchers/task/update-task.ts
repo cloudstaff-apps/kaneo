@@ -23,6 +23,10 @@ async function updateTask(taskId: string, task: Task) {
       dueDate: task.dueDate?.toString(),
       position: task.position ?? 0,
       projectId: task.projectId,
+      // Always round-trip the cost center: the API requires it on a full
+      // update. A legacy task that never had one sends null, which the API
+      // accepts only while it is still unset (so board moves keep working).
+      costCenterId: task.costCenterId ?? null,
     },
   });
 

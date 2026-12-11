@@ -115,7 +115,7 @@ function formatOptionalIso(value: unknown): string | undefined {
 function buildFullTaskUpdateBody(
   existing: Record<string, unknown>,
   patch: Record<string, unknown>,
-): Record<string, string | number | undefined> {
+): Record<string, string | number | null | undefined> {
   const positionRaw = patch.position ?? existing.position;
   const position =
     typeof positionRaw === "number"
@@ -174,13 +174,22 @@ function buildFullTaskUpdateBody(
     patch.dueDate !== undefined ? patch.dueDate : existing.dueDate,
   );
 
-  const body: Record<string, string | number | undefined> = {
+  const body: Record<string, string | number | null | undefined> = {
     title,
     description,
     status,
     priority: priorityRaw,
     projectId,
     position,
+    // Always send the cost center: the API requires it on a full update. A
+    // legacy task that never had one round-trips as null, which the API
+    // accepts only while the stored value is also empty.
+    costCenterId:
+      typeof patch.costCenterId === "string"
+        ? patch.costCenterId
+        : typeof existing.costCenterId === "string"
+          ? existing.costCenterId
+          : null,
   };
   if (startDate !== undefined) body.startDate = startDate;
   if (dueDate !== undefined) body.dueDate = dueDate;
@@ -404,6 +413,16 @@ export function registerMcpTools(
   );
 
   registerTool(
+    "list_cost_centers",
+    {
+      description:
+        "List the active cost centers (instance-wide). Every new task needs one: pass its id as costCenterId.",
+      inputSchema: z.object({}),
+    },
+    async () => run(() => client.json("/api/cost-centers", { method: "GET" })),
+  );
+
+  registerTool(
     "get_task",
     {
       description: "Get a task by ID.",
@@ -430,6 +449,9 @@ export function registerMcpTools(
         startDate: optionalIsoDateTimeSchema,
         dueDate: optionalIsoDateTimeSchema,
         userId: optionalNonEmptyString,
+        costCenterId: nonEmptyString.describe(
+          "Required. Id of one active cost center; call list_cost_centers to see the options.",
+        ),
       }),
     },
     async (args) => {
@@ -438,6 +460,7 @@ export function registerMcpTools(
         description: args.description,
         priority: args.priority,
         status: args.status,
+        costCenterId: args.costCenterId,
       };
       if (args.startDate !== undefined) body.startDate = args.startDate;
       if (args.dueDate !== undefined) body.dueDate = args.dueDate;
@@ -467,6 +490,9 @@ export function registerMcpTools(
         startDate: nullableOptionalIsoDateTimeSchema,
         dueDate: nullableOptionalIsoDateTimeSchema,
         userId: nullableOptionalNonEmptyString,
+        costCenterId: optionalNonEmptyString.describe(
+          "Id of one active cost center (list_cost_centers). Omit to keep the current one.",
+        ),
       }),
     },
     async (args) => {

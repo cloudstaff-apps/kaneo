@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import CostCenterPicker from "@/components/cost-center/cost-center-picker";
 import TaskDescriptionEditor from "@/components/task/task-description-editor";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -185,6 +186,10 @@ function CreateTaskModal({
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState<Priority>("no-priority");
+  // Required, single value; deliberately not pre-filled so the user makes a
+  // conscious choice for every task created from this dialog.
+  const [costCenterId, setCostCenterId] = useState<string | null>(null);
+  const [showCostCenterError, setShowCostCenterError] = useState(false);
   const [assigneeId, setAssigneeId] = useState("");
   const [startDate, setStartDate] = useState<Date | undefined>(undefined);
   const [dueDate, setDueDate] = useState<Date | undefined>(undefined);
@@ -247,6 +252,8 @@ function CreateTaskModal({
     setTitle("");
     setDescription("");
     setPriority("no-priority");
+    setCostCenterId(null);
+    setShowCostCenterError(false);
     setAssigneeId("");
     setStartDate(undefined);
     setDueDate(undefined);
@@ -338,6 +345,13 @@ function CreateTaskModal({
       return null;
     }
 
+    // Uploading an image saves a draft task, which needs a cost center too.
+    if (!costCenterId) {
+      setShowCostCenterError(true);
+      toast.error(t("tasks:costCenter.required"));
+      return null;
+    }
+
     const draftStatus = "planned";
     const draftPromise = createTask({
       title: title.trim() || t("common:modals.createTask.untitledTask"),
@@ -348,6 +362,7 @@ function CreateTaskModal({
       startDate: startDate ? startDate.toISOString() : undefined,
       dueDate: dueDate ? dueDate.toISOString() : undefined,
       status: draftStatus,
+      costCenterId,
     }).then((task) => normalizeTask(task));
 
     draftCreationPromiseRef.current = draftPromise;
@@ -368,6 +383,7 @@ function CreateTaskModal({
     }
   }, [
     assigneeId,
+    costCenterId,
     createTask,
     description,
     draftTask,
@@ -382,6 +398,10 @@ function CreateTaskModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !resolvedProjectId || !workspace?.id) return;
+    if (!costCenterId) {
+      setShowCostCenterError(true);
+      return;
+    }
 
     try {
       const taskStatus = status ?? "to-do";
@@ -396,6 +416,7 @@ function CreateTaskModal({
               userId: assigneeId || null,
               status: taskStatus,
               priority,
+              costCenterId,
               startDate: startDate ? startDate.toISOString() : null,
               dueDate: dueDate ? dueDate.toISOString() : null,
               projectId: resolvedProjectId,
@@ -411,6 +432,7 @@ function CreateTaskModal({
               startDate: startDate ? startDate.toISOString() : undefined,
               dueDate: dueDate ? dueDate.toISOString() : undefined,
               status: taskStatus,
+              costCenterId,
             }),
           );
 
@@ -439,6 +461,7 @@ function CreateTaskModal({
         setTitle("");
         setDescription("");
         setPriority("no-priority");
+        setShowCostCenterError(false);
         setAssigneeId("");
         setStartDate(undefined);
         setDueDate(undefined);
@@ -803,6 +826,15 @@ function CreateTaskModal({
                 </PopoverContent>
               </Popover>
 
+              <CostCenterPicker
+                value={costCenterId}
+                onChange={(id) => {
+                  setCostCenterId(id);
+                  setShowCostCenterError(false);
+                }}
+                invalid={showCostCenterError}
+              />
+
               <Popover>
                 <PopoverTrigger asChild>
                   <button
@@ -1067,6 +1099,11 @@ function CreateTaskModal({
                 </PopoverContent>
               </Popover>
             </div>
+            {showCostCenterError && (
+              <p role="alert" className="-mt-4 text-xs text-destructive">
+                {t("tasks:costCenter.required")}
+              </p>
+            )}
           </div>
 
           <DialogFooter className="flex-shrink-0 border-t border-border bg-background px-6 py-4">

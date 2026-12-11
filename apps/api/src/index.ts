@@ -25,6 +25,7 @@ import billing from "./billing";
 import column from "./column";
 import comment from "./comment";
 import config from "./config";
+import costCenter from "./cost-center";
 import db, { getDatabase, schema } from "./database";
 import { prepareDatabaseStartup } from "./database/prepare-database-startup";
 import { waitForDatabase } from "./database/wait-for-database";
@@ -616,6 +617,7 @@ export function createApp() {
   const commentApi = api.route("/comment", comment);
   const timeEntryApi = api.route("/time-entry", timeEntry);
   const labelApi = api.route("/label", label);
+  const costCenterApi = api.route("/cost-centers", costCenter);
   const notificationApi = api.route("/notification", notification);
   const notificationPreferencesApi = api.route(
     "/notification-preferences",
@@ -798,6 +800,7 @@ export function createApp() {
     invitationApi,
     invitationPublicApi,
     labelApi,
+    costCenterApi,
     notificationApi,
     notificationPreferencesApi,
     projectApi,
@@ -916,6 +919,7 @@ const {
   invitationApi,
   invitationPublicApi,
   labelApi,
+  costCenterApi,
   notificationApi,
   notificationPreferencesApi,
   projectApi,
@@ -952,6 +956,7 @@ export type AppType =
   | typeof commentApi
   | typeof timeEntryApi
   | typeof labelApi
+  | typeof costCenterApi
   | typeof notificationApi
   | typeof notificationPreferencesApi
   | typeof searchApi

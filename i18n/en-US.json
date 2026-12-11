@@ -1269,6 +1269,36 @@
 			"merged": "Merged",
 			"draft": "Draft",
 			"open": "Open"
+		},
+		"costCenters": {
+			"navLabel": "Cost Centers",
+			"pageTitle": "Cost Centers",
+			"title": "Cost Centers",
+			"subtitle": "Instance-wide list used by every task in every workspace. Only instance admins can change it.",
+			"adminOnly": "Only instance admins can manage cost centers.",
+			"add": "Add cost center",
+			"codeLabel": "Code",
+			"codePlaceholder": "e.g. CC-1001",
+			"nameLabel": "Name",
+			"namePlaceholder": "e.g. Engineering",
+			"save": "Save",
+			"cancel": "Cancel",
+			"edit": "Edit",
+			"activate": "Activate",
+			"deactivate": "Deactivate",
+			"delete": "Delete",
+			"moveUp": "Move up",
+			"moveDown": "Move down",
+			"statusActive": "Active",
+			"statusInactive": "Inactive",
+			"tasksUsing": "{{count}} tasks",
+			"empty": "No cost centers yet. Add the first one above.",
+			"createSuccess": "Cost center added",
+			"updateSuccess": "Cost center updated",
+			"deleteSuccess": "Cost center deleted",
+			"deactivateHint": "Deactivated cost centers stay on the tasks that use them but can no longer be chosen.",
+			"deleteHint": "Only cost centers no task uses can be deleted; deactivate the others.",
+			"error": "Something went wrong"
 		}
 	},
 	"navigation": {
@@ -1450,6 +1480,8 @@
 		"assignedTo": "assigned the task to {{name}}",
 		"changedStatus": "changed status from {{from}} to {{to}}",
 		"changedPriority": "changed priority from {{from}} to {{to}}",
+		"changedCostCenter": "changed cost center from {{from}} to {{to}}",
+		"setCostCenter": "set cost center to {{to}}",
 		"clearedDueDate": "cleared the due date",
 		"setDueDate": "set due date to {{date}}",
 		"changedDueDate": "changed due date from {{from}} to {{to}}",
@@ -1977,6 +2009,20 @@
 				"deleteRow": "Delete row",
 				"deleteTable": "Delete table"
 			}
+		},
+		"costCenter": {
+			"label": "Cost Center",
+			"placeholder": "Cost Center",
+			"searchPlaceholder": "Search cost centers...",
+			"loading": "Loading...",
+			"noMatches": "No matching cost centers",
+			"noneConfigured": "No cost centers yet. An instance admin can add them in Settings.",
+			"inactive": "Inactive",
+			"required": "Choose a Cost Center to continue.",
+			"missingTitle": "Cost Center required",
+			"missingDescription": "This task has no Cost Center yet. Choose one; it is required when the task is edited.",
+			"updateSuccess": "Cost Center updated",
+			"updateError": "Failed to update Cost Center"
 		}
 	},
 	"invitations": {

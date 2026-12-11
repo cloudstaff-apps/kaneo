@@ -222,6 +222,16 @@ export function registerTools(
   );
 
   server.registerTool(
+    "list_cost_centers",
+    {
+      description:
+        "List the active cost centers (instance-wide). Every new task needs one: pass its id as costCenterId.",
+      inputSchema: z.object({}),
+    },
+    async () => run(() => client.json("/api/cost-centers", { method: "GET" })),
+  );
+
+  server.registerTool(
     "get_task",
     {
       description: "Get a task by ID.",
@@ -248,6 +258,9 @@ export function registerTools(
         startDate: optionalIsoDateTimeSchema,
         dueDate: optionalIsoDateTimeSchema,
         userId: optionalNonEmptyString,
+        costCenterId: nonEmptyString.describe(
+          "Required. Id of one active cost center; call list_cost_centers to see the options.",
+        ),
       }),
     },
     async (args) => {
@@ -256,6 +269,7 @@ export function registerTools(
         description: args.description,
         priority: args.priority,
         status: args.status,
+        costCenterId: args.costCenterId,
       };
       if (args.startDate !== undefined) {
         body.startDate = args.startDate;
@@ -286,6 +300,9 @@ export function registerTools(
     startDate: nullableOptionalIsoDateTimeSchema,
     dueDate: nullableOptionalIsoDateTimeSchema,
     userId: nullableOptionalNonEmptyString,
+    costCenterId: optionalNonEmptyString.describe(
+      "Id of one active cost center (list_cost_centers). Omit to keep the current one.",
+    ),
   });
 
   server.registerTool(

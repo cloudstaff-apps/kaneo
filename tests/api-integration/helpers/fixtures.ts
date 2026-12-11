@@ -109,3 +109,22 @@ export async function createProjectFixture({
     },
   };
 }
+
+/**
+ * Returns the id of an active cost center for tests that create tasks through
+ * the API (cost center is required there). Idempotent within one test.
+ */
+export async function ensureCostCenterFixture(
+  code = "CC-TEST",
+  name = "Integration Cost Center",
+) {
+  const [row] = await db
+    .insert(schema.costCenterTable)
+    .values({ code, name })
+    .onConflictDoUpdate({
+      target: schema.costCenterTable.code,
+      set: { name },
+    })
+    .returning();
+  return row.id;
+}

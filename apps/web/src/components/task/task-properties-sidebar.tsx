@@ -40,6 +40,7 @@ import { getPriorityLabel, getStatusDisplayLabel } from "@/lib/i18n/domain";
 import { getPriorityIcon } from "@/lib/priority";
 import { toast } from "@/lib/toast";
 import TaskAssigneePopover from "./task-assignee-popover";
+import TaskCostCenterField from "./task-cost-center-field";
 import TaskDueDatePopover from "./task-due-date-popover";
 import TaskLabelsPopover from "./task-labels-popover";
 import TaskMovePopover from "./task-move-popover";
@@ -227,6 +228,7 @@ export default function TaskPropertiesSidebar({
                   </Button>
                 </TaskPriorityPopover>
               )}
+              {task && <TaskCostCenterField task={task} />}
               {task && (
                 <TaskAssigneePopover task={task} workspaceId={workspaceId}>
                   <Button
@@ -418,6 +420,7 @@ export default function TaskPropertiesSidebar({
                     </Button>
                   </TaskPriorityPopover>
                 )}
+                {task && <TaskCostCenterField task={task} />}
                 {task && (
                   <TaskAssigneePopover task={task} workspaceId={workspaceId}>
                     <Button
@@ -610,6 +613,13 @@ export default function TaskPropertiesSidebar({
                       </span>
                     </Button>
                   </TaskPriorityPopover>
+                )}
+                {task && (
+                  <TaskCostCenterField
+                    task={task}
+                    showHint
+                    className="w-full"
+                  />
                 )}
                 {task && (
                   <TaskAssigneePopover task={task} workspaceId={workspaceId}>

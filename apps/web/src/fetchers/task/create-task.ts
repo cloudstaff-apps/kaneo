@@ -1,10 +1,14 @@
 import { client } from "@kaneo/libs";
 import type { InferRequestType } from "hono/client";
 
-export type CreateTaskRequest = InferRequestType<
-  (typeof client)["task"][":projectId"]["$post"]
->["json"] &
-  InferRequestType<(typeof client)["task"][":projectId"]["$post"]>["param"];
+export type CreateTaskRequest = Omit<
+  InferRequestType<(typeof client)["task"][":projectId"]["$post"]>["json"],
+  "costCenterId"
+> &
+  InferRequestType<(typeof client)["task"][":projectId"]["$post"]>["param"] & {
+    /** Required: one active cost center. */
+    costCenterId: string;
+  };
 
 async function createTask(
   title: string,
@@ -15,6 +19,7 @@ async function createTask(
   startDate: Date | undefined,
   dueDate: Date | undefined,
   priority: CreateTaskRequest["priority"],
+  costCenterId: string,
 ) {
   if (!projectId) {
     throw new Error("No project selected for task creation");
@@ -29,6 +34,7 @@ async function createTask(
       startDate: startDate?.toISOString() || undefined,
       dueDate: dueDate?.toISOString() || undefined,
       priority,
+      costCenterId,
     },
     param: { projectId },
   });

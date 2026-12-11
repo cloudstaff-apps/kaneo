@@ -14,6 +14,10 @@ const mocks = vi.hoisted(() => ({
   createTask: vi.fn(),
   createRelation: vi.fn(),
   getColumns: vi.fn(),
+  costCenters: [
+    { id: "cc-1", code: "CC-1", name: "Engineering", isActive: true },
+    { id: "cc-2", code: "CC-2", name: "Sales", isActive: true },
+  ],
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
@@ -38,6 +42,9 @@ vi.mock("@/hooks/mutations/task/use-update-task-status", () => ({
 vi.mock("@/hooks/queries/column/use-get-columns", () => ({
   useGetColumns: () => mocks.getColumns(),
 }));
+vi.mock("@/hooks/queries/cost-center/use-get-cost-centers", () => ({
+  useGetCostCenters: () => ({ data: mocks.costCenters, isLoading: false }),
+}));
 vi.mock("@/hooks/queries/task-relation/use-get-task-relations", () => ({
   default: () => ({ data: [] }),
 }));
@@ -55,6 +62,9 @@ vi.mock("@/hooks/use-workspace-permission", () => ({
     canCreateTasks: mocks.canCreateTasks,
     canUpdateTasks: mocks.canUpdateTasks,
   }),
+}));
+vi.mock("@/lib/last-cost-center", () => ({
+  getLastCostCenterId: () => null,
 }));
 vi.mock("@/lib/toast", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
@@ -86,6 +96,7 @@ describe("TaskSubtasks", () => {
         projectId="project-1"
         workspaceId="workspace-1"
         parentStatus="planned"
+        parentCostCenterId="cc-1"
       />,
     );
 
@@ -104,7 +115,7 @@ describe("TaskSubtasks", () => {
 
     await waitFor(() => expect(mocks.createTask).toHaveBeenCalledTimes(1));
     expect(mocks.createTask).toHaveBeenCalledWith(
-      expect.objectContaining({ status: "planned" }),
+      expect.objectContaining({ status: "planned", costCenterId: "cc-1" }),
     );
   });
 
@@ -118,6 +129,7 @@ describe("TaskSubtasks", () => {
         projectId="project-1"
         workspaceId="workspace-1"
         parentStatus="in-progress"
+        parentCostCenterId="cc-1"
       />,
     );
 
@@ -149,6 +161,7 @@ describe("TaskSubtasks", () => {
         projectId="project-1"
         workspaceId="workspace-1"
         parentStatus="in-progress"
+        parentCostCenterId="cc-1"
       />,
     );
 
@@ -168,6 +181,7 @@ describe("TaskSubtasks", () => {
         projectId="project-1"
         workspaceId="workspace-1"
         parentStatus="planned"
+        parentCostCenterId="cc-1"
       />,
     );
 
@@ -176,5 +190,32 @@ describe("TaskSubtasks", () => {
         name: "tasks:subtasks.addAction tasks:subtasks.title",
       }),
     ).not.toBeInTheDocument();
+  });
+
+  it("keeps Add disabled until a cost center is chosen", () => {
+    render(
+      <TaskSubtasks
+        taskId="parent-5"
+        projectId="project-1"
+        workspaceId="workspace-1"
+        parentStatus="planned"
+        parentCostCenterId={null}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "tasks:subtasks.addAction tasks:subtasks.title",
+      }),
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText("tasks:subtasks.inputPlaceholder"),
+      { target: { value: "No cost center yet" } },
+    );
+
+    expect(
+      screen.getByRole("button", { name: "tasks:subtasks.addAction" }),
+    ).toBeDisabled();
+    expect(mocks.createTask).not.toHaveBeenCalled();
   });
 });
