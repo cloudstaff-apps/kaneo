@@ -52,6 +52,9 @@ vi.mock("@/hooks/mutations/task/use-delete-task", () => ({
 vi.mock("@/hooks/mutations/task/use-update-task-status", () => ({
   useUpdateTaskStatus: () => ({ mutateAsync: mocks.updateStatus }),
 }));
+vi.mock("@/hooks/queries/task/use-get-task", () => ({
+  default: () => ({ data: { costCenterId: "cc-parent" } }),
+}));
 vi.mock("@/hooks/queries/column/use-get-columns", () => ({
   useGetColumns: () => mocks.getColumns(),
 }));
@@ -129,7 +132,10 @@ describe("TaskSubtasks", () => {
 
     await waitFor(() => expect(mocks.createTask).toHaveBeenCalledTimes(1));
     expect(mocks.createTask).toHaveBeenCalledWith(
-      expect.objectContaining({ status: "planned" }),
+      expect.objectContaining({
+        status: "planned",
+        costCenterId: "cc-parent",
+      }),
     );
   });
 

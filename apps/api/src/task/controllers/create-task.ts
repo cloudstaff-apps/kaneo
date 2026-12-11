@@ -11,6 +11,7 @@ import {
   userTable,
 } from "../../database/schema";
 import createActivities from "../../activity/controllers/create-activities";
+import { resolveNewTaskCostCenter } from "../../cost-center/resolve-new-task-cost-center";
 import {
   findNewHiddenPicks,
   isChoiceType,
@@ -65,6 +66,7 @@ async function createTask({
   recurrence,
   customFields,
   draftAssetIds,
+  costCenterId,
 }: {
   projectId: string;
   currentUserId: string;
@@ -78,6 +80,7 @@ async function createTask({
   recurrence?: TaskRecurrence;
   customFields?: CustomFieldInput[];
   draftAssetIds?: string[];
+  costCenterId?: string;
 }) {
   const resolvedStatus = status || "to-do";
   const resolvedPriority = priority || "no-priority";
@@ -86,6 +89,10 @@ async function createTask({
   const normalizedUserId = userId?.trim() || undefined;
 
   await assertValidTaskStatus(resolvedStatus, projectId);
+  const resolvedCostCenterId = await resolveNewTaskCostCenter(
+    projectId,
+    costCenterId,
+  );
 
   const allFields = await db
     .select()
@@ -183,6 +190,7 @@ async function createTask({
         description: description || "",
         priority: resolvedPriority,
         recurrence: recurrence ?? null,
+        costCenterId: resolvedCostCenterId,
         number: taskNumber,
         position: nextPosition,
       })

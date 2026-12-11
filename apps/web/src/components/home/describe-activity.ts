@@ -1,5 +1,6 @@
 import type { WorkspaceActivity } from "@/fetchers/activity/get-workspace-activities";
 import { formatDateMedium } from "@/lib/format";
+import { describeCostCenterChange } from "@/components/activity/describe-cost-center-change";
 import { getPriorityLabel, getStatusDisplayLabel } from "@/lib/i18n/domain";
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
@@ -47,6 +48,9 @@ export function describeActivity(activity: WorkspaceActivity, t: Translate) {
           ),
         });
       }
+      break;
+    case "cost_center_changed":
+      if (eventData) return describeCostCenterChange(eventData, t);
       break;
     case "priority_changed":
       if (eventData) {

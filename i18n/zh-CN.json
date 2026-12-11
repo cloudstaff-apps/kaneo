@@ -1168,7 +1168,11 @@
 			"moveDialogTitle": "移动到其他工作区？",
 			"moveTargetLabel": "工作区",
 			"moving": "正在移动...",
-			"tasksTitle": "任务"
+			"tasksTitle": "任务",
+			"defaultCostCenter": "Default cost center",
+			"defaultCostCenterDescription": "Given to tasks created here without one, such as by the GitHub integration, imports and API clients.",
+			"defaultCostCenterError": "Failed to change the default cost center",
+			"defaultCostCenterNone": "None"
 		},
 		"projectIntegrations": {
 			"pageTitle": "集成",
@@ -2878,6 +2882,36 @@
 			"secretHint": "Leave the secret blank to keep the current secret. Use the same secret in Tangled.",
 			"webhookUrl": "Webhook URL",
 			"repositoryDidHint": "Disconnect and reconnect Tangled to change the repository DID."
+		},
+		"adminCostCenters": {
+			"activate": "Activate",
+			"code": "Code",
+			"codePlaceholder": "CC-100",
+			"deactivate": "Deactivate",
+			"delete": "Delete",
+			"deleteDescription": "{{name}} is not used by any task and will be removed.",
+			"deleteTitle": "Delete cost center?",
+			"edit": "Edit cost center",
+			"emptyDescription": "Add the first one to start requiring a cost center on new tasks.",
+			"emptyTitle": "No cost centers yet",
+			"fieldsRequired": "Enter a code and a name.",
+			"formDescription": "A short code and a name, both shown wherever a cost center is picked.",
+			"inactive": "Inactive",
+			"loadError": "Cost centers could not be loaded.",
+			"moveDown": "Move down",
+			"moveUp": "Move up",
+			"name": "Name",
+			"namePlaceholder": "Operations",
+			"new": "New cost center",
+			"rowActions": "Actions for {{name}}",
+			"save": "Save",
+			"saved": "Cost center saved",
+			"saveError": "Failed to save the cost center",
+			"sectionDescription": "Shown to people in this order. Deactivate a cost center to stop new tasks using it; tasks that already use it keep it.",
+			"sectionTitle": "Cost centers",
+			"subtitle": "The cost centers every task in every workspace is charged to. Once one exists, each new task needs a cost center.",
+			"taskCount_other": "Used by {{count}} tasks",
+			"title": "Cost centers"
 		}
 	},
 	"navigation": {
@@ -3267,7 +3301,9 @@
 			"importedBy": "由 {{name}} 导入",
 			"commentedOnForge": "在 {{forge}} 上评论"
 		},
-		"movedFromOtherProject": "将任务从其它项目移动到「{{to}}」"
+		"movedFromOtherProject": "将任务从其它项目移动到「{{to}}」",
+		"changedCostCenter": "changed the cost center from {{from}} to {{to}}",
+		"setCostCenter": "set the cost center to {{to}}"
 	},
 	"tasks": {
 		"dateFilter": {
@@ -3888,6 +3924,13 @@
 			"logged": "Logged {{duration}}",
 			"noteLabel": "What did you work on?",
 			"notePlaceholder": "Add a note (optional)"
+		},
+		"costCenter": {
+			"label": "Cost center",
+			"missing": "No cost center",
+			"required": "Cost center",
+			"searchPlaceholder": "Search cost centers...",
+			"updateError": "Failed to change the cost center"
 		}
 	},
 	"invitations": {

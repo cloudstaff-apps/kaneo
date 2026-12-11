@@ -85,7 +85,10 @@ describe("buildSettingsNav", () => {
       build({ adminPermissions: ["instance:settings"] }).admin?.links.map(
         (link) => link.to,
       ),
-    ).toEqual(["/dashboard/settings/admin/settings"]);
+    ).toEqual([
+      "/dashboard/settings/admin/settings",
+      "/dashboard/settings/admin/cost-centers",
+    ]);
     expect(
       build({
         adminPermissions: ["instance:settings", "audit:read"],
@@ -93,6 +96,7 @@ describe("buildSettingsNav", () => {
     ).toEqual([
       "/dashboard/settings/admin/audit-log",
       "/dashboard/settings/admin/settings",
+      "/dashboard/settings/admin/cost-centers",
       "/dashboard/settings/admin/webhooks",
     ]);
   });

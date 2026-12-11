@@ -9,6 +9,7 @@ import billing from "./billing";
 import calendarFeed from "./calendar-feed";
 import column from "./column";
 import comment from "./comment";
+import costCenter from "./cost-center";
 import customField from "./custom-field";
 import discordIntegration from "./discord-integration";
 import externalLink from "./external-link";
@@ -103,6 +104,7 @@ export function registerAuthenticatedRoutes(api: OpenAPIHono<ApiEnvironment>) {
   const invitationApi = api.route("/invitation", invitation);
   const workspaceApi = api.route("/workspace", workspace);
   const customFieldApi = api.route("/custom-field", customField);
+  const costCenterApi = api.route("/cost-centers", costCenter);
   const importApi = api.route("/import", importRoutes);
   const userApi = api.route("/user", user);
   const adminApi = api.route("/admin", admin);
@@ -139,6 +141,7 @@ export function registerAuthenticatedRoutes(api: OpenAPIHono<ApiEnvironment>) {
     invitationApi,
     workspaceApi,
     customFieldApi,
+    costCenterApi,
     importApi,
     userApi,
     adminApi,

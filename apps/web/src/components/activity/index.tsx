@@ -1,4 +1,10 @@
-import { Calendar, CircleAlert, History, UserRound } from "lucide-react";
+import {
+  Calendar,
+  CircleAlert,
+  History,
+  Landmark,
+  UserRound,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import useActiveWorkspace from "@/hooks/queries/workspace/use-active-workspace";
 import useGetWorkspaceUsers from "@/hooks/queries/workspace-users/use-get-workspace-users";
@@ -13,6 +19,7 @@ import {
 } from "../ui/preview-card";
 import { TimelineContent, TimelineItem } from "../ui/timeline";
 import CommentCard from "./comment-card";
+import { describeCostCenterChange } from "./describe-cost-center-change";
 import { isCommentActivity } from "./utils";
 
 type ActivityItem = {
@@ -57,6 +64,8 @@ function getActivityTypeIcon(type: string) {
       return <CircleAlert className={iconClass} />;
     case "due_date_changed":
       return <Calendar className={iconClass} />;
+    case "cost_center_changed":
+      return <Landmark className={iconClass} />;
     case "assignee_changed":
     case "unassigned":
       return <UserRound className={iconClass} />;
@@ -172,6 +181,14 @@ function renderActivityContent({
 }) {
   const content = activity.content || "";
   const eventData = getEventDataRecord(activity.eventData);
+
+  if (activity.type === "cost_center_changed" && eventData) {
+    return (
+      <span className="text-muted-foreground">
+        {describeCostCenterChange(eventData, t)}
+      </span>
+    );
+  }
 
   if (activity.type === "priority_changed") {
     if (eventData) {

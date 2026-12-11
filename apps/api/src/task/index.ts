@@ -980,6 +980,7 @@ const task = apiRouter<BaseVariables & { workspaceId: string }>()
       recurrence,
       customFields,
       draftAssetIds,
+      costCenterId,
     } = c.req.valid("json");
 
     const parsedStartDate =
@@ -1006,6 +1007,7 @@ const task = apiRouter<BaseVariables & { workspaceId: string }>()
       recurrence,
       customFields,
       draftAssetIds,
+      costCenterId,
     });
 
     return c.json(task, 200);

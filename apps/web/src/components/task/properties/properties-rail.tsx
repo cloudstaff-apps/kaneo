@@ -1,5 +1,6 @@
 import { Calendar, CalendarDays } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import useGetCostCenters from "@/hooks/queries/cost-center/use-get-cost-centers";
 import icons from "@/constants/project-icons";
 import { getColumnIcon } from "@/lib/column";
 import { cn } from "@/lib/cn";
@@ -8,6 +9,7 @@ import { getPriorityLabel } from "@/lib/i18n/domain";
 import { getPriorityIcon } from "@/lib/priority";
 import { TaskCustomFieldRows } from "../custom-fields/task-custom-field-rows";
 import TaskAssigneePopover from "../task-assignee-popover";
+import TaskCostCenterPopover from "../task-cost-center-popover";
 import TaskDueDatePopover from "../task-due-date-popover";
 import TaskLabelsPopover from "../task-labels-popover";
 import TaskMovePopover from "../task-move-popover";
@@ -16,6 +18,7 @@ import { TaskRecurrenceBadge } from "../task-recurrence-badge";
 import TaskStartDatePopover from "../task-start-date-popover";
 import TaskStatusPopover from "../task-status-popover";
 import { AssigneeAvatar } from "./assignee-avatar";
+import { CostCenterValue } from "./cost-center-value";
 import { dueDateTextClass } from "./due-date-text-class";
 import { LabelsValue } from "./labels-value";
 import { PropertyRow } from "./property-row";
@@ -38,6 +41,7 @@ export function PropertiesRail({
   const { t } = useTranslation();
   const { task, project, labels, status, assignee, dueStatus, canMoveTask } =
     useTaskProperties(taskId, projectId, workspaceId);
+  const { data: costCenters = [] } = useGetCostCenters();
 
   if (!task) return null;
 
@@ -153,6 +157,19 @@ export function PropertiesRail({
             </TaskDueDatePopover>
           </div>
         </PropertyRow>
+
+        {(costCenters.length > 0 || task.costCenter) && (
+          <PropertyRow label={t("tasks:costCenter.label")}>
+            <TaskCostCenterPopover
+              taskId={task.id}
+              costCenterId={task.costCenterId}
+            >
+              <PropertyValue data-task-action="costCenter">
+                <CostCenterValue costCenter={task.costCenter} />
+              </PropertyValue>
+            </TaskCostCenterPopover>
+          </PropertyRow>
+        )}
 
         <PropertyRow label={t("tasks:properties.project")}>
           {canMoveTask ? (

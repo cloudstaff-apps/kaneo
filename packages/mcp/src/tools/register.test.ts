@@ -71,6 +71,7 @@ describe("registerTools", () => {
       "get_time_entry",
       "list_task_activity",
       "list_notifications",
+      "list_cost_centers",
     ];
     expect(readOnlyTools.every((name) => tools.has(name))).toBe(true);
     for (const [name, tool] of tools) {

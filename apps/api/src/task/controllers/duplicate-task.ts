@@ -410,6 +410,7 @@ async function duplicateTask({
           recurrence,
           description,
           priority: sourceTask.priority,
+          costCenterId: sourceTask.costCenterId,
           number: taskNumber,
           position: nextPosition,
         })

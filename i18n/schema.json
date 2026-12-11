@@ -7740,6 +7740,18 @@
 						},
 						"moving": {
 							"type": "string"
+						},
+						"defaultCostCenter": {
+							"type": "string"
+						},
+						"defaultCostCenterDescription": {
+							"type": "string"
+						},
+						"defaultCostCenterNone": {
+							"type": "string"
+						},
+						"defaultCostCenterError": {
+							"type": "string"
 						}
 					},
 					"required": [
@@ -7791,7 +7803,11 @@
 						"moveTargetLabel",
 						"moveDialogTitle",
 						"moveDialogDescription",
-						"moving"
+						"moving",
+						"defaultCostCenter",
+						"defaultCostCenterDescription",
+						"defaultCostCenterNone",
+						"defaultCostCenterError"
 					]
 				},
 				"tangledIntegration": {
@@ -11958,6 +11974,140 @@
 						"errors",
 						"save"
 					]
+				},
+				"adminCostCenters": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"title": {
+							"type": "string"
+						},
+						"subtitle": {
+							"type": "string"
+						},
+						"sectionTitle": {
+							"type": "string"
+						},
+						"sectionDescription": {
+							"type": "string"
+						},
+						"new": {
+							"type": "string"
+						},
+						"edit": {
+							"type": "string"
+						},
+						"formDescription": {
+							"type": "string"
+						},
+						"code": {
+							"type": "string"
+						},
+						"codePlaceholder": {
+							"type": "string"
+						},
+						"name": {
+							"type": "string"
+						},
+						"namePlaceholder": {
+							"type": "string"
+						},
+						"fieldsRequired": {
+							"type": "string"
+						},
+						"save": {
+							"type": "string"
+						},
+						"saved": {
+							"type": "string"
+						},
+						"saveError": {
+							"type": "string"
+						},
+						"loadError": {
+							"type": "string"
+						},
+						"emptyTitle": {
+							"type": "string"
+						},
+						"emptyDescription": {
+							"type": "string"
+						},
+						"moveUp": {
+							"type": "string"
+						},
+						"moveDown": {
+							"type": "string"
+						},
+						"deactivate": {
+							"type": "string"
+						},
+						"activate": {
+							"type": "string"
+						},
+						"delete": {
+							"type": "string"
+						},
+						"inactive": {
+							"type": "string"
+						},
+						"taskCount_one": {
+							"type": "string"
+						},
+						"taskCount_zero": {
+							"type": "string"
+						},
+						"taskCount_two": {
+							"type": "string"
+						},
+						"taskCount_few": {
+							"type": "string"
+						},
+						"taskCount_many": {
+							"type": "string"
+						},
+						"taskCount_other": {
+							"type": "string"
+						},
+						"rowActions": {
+							"type": "string"
+						},
+						"deleteTitle": {
+							"type": "string"
+						},
+						"deleteDescription": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"title",
+						"subtitle",
+						"sectionTitle",
+						"sectionDescription",
+						"new",
+						"edit",
+						"formDescription",
+						"code",
+						"codePlaceholder",
+						"name",
+						"namePlaceholder",
+						"fieldsRequired",
+						"save",
+						"saved",
+						"saveError",
+						"loadError",
+						"emptyTitle",
+						"emptyDescription",
+						"moveUp",
+						"moveDown",
+						"deactivate",
+						"activate",
+						"delete",
+						"inactive",
+						"rowActions",
+						"deleteTitle",
+						"deleteDescription"
+					]
 				}
 			},
 			"required": [
@@ -12019,7 +12169,8 @@
 				"adminOverview",
 				"adminRoles",
 				"adminSettings",
-				"adminWebhooks"
+				"adminWebhooks",
+				"adminCostCenters"
 			]
 		},
 		"navigation": {
@@ -13612,6 +13763,12 @@
 						"importedFrom",
 						"importedBy"
 					]
+				},
+				"changedCostCenter": {
+					"type": "string"
+				},
+				"setCostCenter": {
+					"type": "string"
 				}
 			},
 			"required": [
@@ -13628,7 +13785,9 @@
 				"movedFromOtherProject",
 				"created",
 				"githubUser",
-				"comment"
+				"comment",
+				"changedCostCenter",
+				"setCostCenter"
 			]
 		},
 		"tasks": {
@@ -16491,6 +16650,34 @@
 						"logged",
 						"failed"
 					]
+				},
+				"costCenter": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"label": {
+							"type": "string"
+						},
+						"required": {
+							"type": "string"
+						},
+						"missing": {
+							"type": "string"
+						},
+						"searchPlaceholder": {
+							"type": "string"
+						},
+						"updateError": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"label",
+						"required",
+						"missing",
+						"searchPlaceholder",
+						"updateError"
+					]
 				}
 			},
 			"required": [
@@ -16543,7 +16730,8 @@
 				"datePicker",
 				"dateFilter",
 				"timeTracking",
-				"timeLog"
+				"timeLog",
+				"costCenter"
 			]
 		},
 		"invitations": {

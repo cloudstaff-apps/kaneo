@@ -309,6 +309,9 @@ export function registerTools(
         startDate: optionalIsoDateTimeSchema,
         dueDate: optionalIsoDateTimeSchema,
         userId: optionalNonEmptyString,
+        costCenterId: optionalNonEmptyString.describe(
+          "Required unless the project has a default cost center. Ids come from list_cost_centers.",
+        ),
       }),
     },
     async (args) => {
@@ -327,6 +330,9 @@ export function registerTools(
       if (args.userId !== undefined) {
         body.userId = args.userId;
       }
+      if (args.costCenterId !== undefined) {
+        body.costCenterId = args.costCenterId;
+      }
       return run(() =>
         client.json(`/api/task/${encodeURIComponent(args.projectId)}`, {
           method: "POST",
@@ -334,6 +340,39 @@ export function registerTools(
         }),
       );
     },
+  );
+
+  registerTool(
+    "list_cost_centers",
+    {
+      ...readOnly,
+      description:
+        "List the active cost centers. Every task has one; pass its id as costCenterId to create_task or set_task_cost_center.",
+      inputSchema: z.object({}),
+    },
+    async () => run(() => client.json("/api/cost-centers", { method: "GET" })),
+  );
+
+  registerTool(
+    "set_task_cost_center",
+    {
+      description:
+        "Change a task's cost center to another active one. A cost center cannot be removed from a task.",
+      inputSchema: z.object({
+        taskId: nonEmptyString,
+        costCenterId: nonEmptyString,
+      }),
+    },
+    async (args) =>
+      run(() =>
+        client.json(
+          `/api/cost-centers/task/${encodeURIComponent(args.taskId)}`,
+          {
+            method: "PUT",
+            body: JSON.stringify({ costCenterId: args.costCenterId }),
+          },
+        ),
+      ),
   );
 
   registerTool(

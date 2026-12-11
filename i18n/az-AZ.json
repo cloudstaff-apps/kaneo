@@ -1177,7 +1177,11 @@
 			"moveDialogTitle": "Başqa iş sahəsinə köçürülsün?",
 			"moveTargetLabel": "İş sahəsi",
 			"moving": "Köçürülür...",
-			"tasksTitle": "Tapşırıqlar"
+			"tasksTitle": "Tapşırıqlar",
+			"defaultCostCenter": "Default cost center",
+			"defaultCostCenterDescription": "Given to tasks created here without one, such as by the GitHub integration, imports and API clients.",
+			"defaultCostCenterError": "Failed to change the default cost center",
+			"defaultCostCenterNone": "None"
 		},
 		"projectIntegrations": {
 			"pageTitle": "İnteqrasiyalar",
@@ -2927,6 +2931,37 @@
 			"secretHint": "Leave the secret blank to keep the current secret. Use the same secret in Tangled.",
 			"webhookUrl": "Webhook URL",
 			"repositoryDidHint": "Disconnect and reconnect Tangled to change the repository DID."
+		},
+		"adminCostCenters": {
+			"activate": "Activate",
+			"code": "Code",
+			"codePlaceholder": "CC-100",
+			"deactivate": "Deactivate",
+			"delete": "Delete",
+			"deleteDescription": "{{name}} is not used by any task and will be removed.",
+			"deleteTitle": "Delete cost center?",
+			"edit": "Edit cost center",
+			"emptyDescription": "Add the first one to start requiring a cost center on new tasks.",
+			"emptyTitle": "No cost centers yet",
+			"fieldsRequired": "Enter a code and a name.",
+			"formDescription": "A short code and a name, both shown wherever a cost center is picked.",
+			"inactive": "Inactive",
+			"loadError": "Cost centers could not be loaded.",
+			"moveDown": "Move down",
+			"moveUp": "Move up",
+			"name": "Name",
+			"namePlaceholder": "Operations",
+			"new": "New cost center",
+			"rowActions": "Actions for {{name}}",
+			"save": "Save",
+			"saved": "Cost center saved",
+			"saveError": "Failed to save the cost center",
+			"sectionDescription": "Shown to people in this order. Deactivate a cost center to stop new tasks using it; tasks that already use it keep it.",
+			"sectionTitle": "Cost centers",
+			"subtitle": "The cost centers every task in every workspace is charged to. Once one exists, each new task needs a cost center.",
+			"taskCount_one": "Used by {{count}} task",
+			"taskCount_other": "Used by {{count}} tasks",
+			"title": "Cost centers"
 		}
 	},
 	"navigation": {
@@ -3321,7 +3356,9 @@
 			"importedBy": "Imported by {{name}}",
 			"commentedOnForge": "{{forge}}-da şərh yazdı"
 		},
-		"movedFromOtherProject": "moved task from another project to \"{{to}}\""
+		"movedFromOtherProject": "moved task from another project to \"{{to}}\"",
+		"changedCostCenter": "changed the cost center from {{from}} to {{to}}",
+		"setCostCenter": "set the cost center to {{to}}"
 	},
 	"tasks": {
 		"dateFilter": {
@@ -3960,6 +3997,13 @@
 			"logged": "Logged {{duration}}",
 			"noteLabel": "What did you work on?",
 			"notePlaceholder": "Add a note (optional)"
+		},
+		"costCenter": {
+			"label": "Cost center",
+			"missing": "No cost center",
+			"required": "Cost center",
+			"searchPlaceholder": "Search cost centers...",
+			"updateError": "Failed to change the cost center"
 		}
 	},
 	"invitations": {

@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { ExportTasksRow } from "@/components/project/tasks-import-export/export-tasks-row";
 import { ImportTasksRow } from "@/components/project/tasks-import-export/import-tasks-row";
+import { DefaultCostCenterRow } from "@/components/settings/project-general/default-cost-center-row";
 import { MoveProjectRow } from "@/components/settings/project-general/move-project-row";
 import { useProjectMoveTargets } from "@/components/settings/project-general/use-project-move-targets";
 import { SettingsCard } from "@/components/settings/settings-card";
@@ -27,6 +28,7 @@ export function ProjectTasksSection({
   return (
     <SettingsSection title={t("settings:projectGeneral.tasksTitle")}>
       <SettingsCard>
+        <DefaultCostCenterRow projectId={project.id} />
         <ExportTasksRow project={project} />
         <ImportTasksRow project={project} />
         {canShowMove ? (

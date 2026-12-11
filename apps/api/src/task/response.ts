@@ -1,4 +1,5 @@
 import { nullableResponseTimestamp, responseTimestamp, z } from "../openapi";
+import { costCenterSchema } from "../cost-center/response";
 import { taskRecurrenceSchema } from "./recurrence/schema";
 
 const priorityDescription = "One of: no-priority, low, medium, high, urgent.";
@@ -30,6 +31,11 @@ export const taskSchema = z
     startDate: nullableResponseTimestamp,
     dueDate: nullableResponseTimestamp,
     recurrence: z.union([taskRecurrenceSchema, z.null()]).optional(),
+    costCenterId: z.string().nullable().optional(),
+    costCenter: costCenterSchema.nullable().optional().openapi({
+      description:
+        "Set on task details. Null for tasks created before cost centers or by an integration in a project with no default.",
+    }),
     createdAt: responseTimestamp,
     customFields: z
       .array(z.object({ fieldId: z.string(), value: z.string() }))

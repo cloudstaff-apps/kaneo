@@ -7,11 +7,13 @@ import { and, eq, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import db from "../../database";
 import {
+  costCenterTable,
   taskTable,
   userTable,
   projectTable,
   taskRelationTable,
 } from "../../database/schema";
+import { costCenterSummaryColumns } from "../../cost-center/find-cost-center";
 
 async function getTask(taskId: string, board = false, userId?: string) {
   const task = await db
@@ -32,6 +34,8 @@ async function getTask(taskId: string, board = false, userId?: string) {
       startDate: taskTable.startDate,
       dueDate: taskTable.dueDate,
       recurrence: taskTable.recurrence,
+      costCenterId: taskTable.costCenterId,
+      costCenter: costCenterSummaryColumns,
       position: taskTable.position,
       createdAt: taskTable.createdAt,
       userId: taskTable.userId,
@@ -42,6 +46,7 @@ async function getTask(taskId: string, board = false, userId?: string) {
     })
     .from(taskTable)
     .leftJoin(userTable, eq(taskTable.userId, userTable.id))
+    .leftJoin(costCenterTable, eq(taskTable.costCenterId, costCenterTable.id))
     .where(eq(taskTable.id, taskId))
     .limit(1);
 

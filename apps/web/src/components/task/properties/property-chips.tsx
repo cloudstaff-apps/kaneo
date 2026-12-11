@@ -1,5 +1,6 @@
 import { ArrowRight, Calendar } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import useGetCostCenters from "@/hooks/queries/cost-center/use-get-cost-centers";
 import { propertyChipClass } from "@/components/custom-fields/property-chip-class";
 import icons from "@/constants/project-icons";
 import { cn } from "@/lib/cn";
@@ -9,6 +10,7 @@ import { getPriorityLabel } from "@/lib/i18n/domain";
 import { getPriorityIcon } from "@/lib/priority";
 import { TaskCustomFieldChips } from "../custom-fields/task-custom-field-chips";
 import TaskAssigneePopover from "../task-assignee-popover";
+import TaskCostCenterPopover from "../task-cost-center-popover";
 import TaskDueDatePopover from "../task-due-date-popover";
 import TaskLabelsPopover from "../task-labels-popover";
 import TaskMovePopover from "../task-move-popover";
@@ -17,6 +19,7 @@ import { TaskRecurrenceBadge } from "../task-recurrence-badge";
 import TaskStartDatePopover from "../task-start-date-popover";
 import TaskStatusPopover from "../task-status-popover";
 import { AssigneeAvatar } from "./assignee-avatar";
+import { CostCenterValue } from "./cost-center-value";
 import { dueDateTextClass } from "./due-date-text-class";
 import { LabelsValue } from "./labels-value";
 import { useTaskProperties } from "./use-task-properties";
@@ -44,6 +47,7 @@ export function PropertyChips({
   const { t } = useTranslation();
   const { task, project, labels, status, assignee, dueStatus, canMoveTask } =
     useTaskProperties(taskId, projectId, workspaceId);
+  const { data: costCenters = [] } = useGetCostCenters();
 
   if (!task) return null;
 
@@ -153,6 +157,20 @@ export function PropertyChips({
           <span className={cn(chip, "hover:bg-accent/30")}>
             {projectContent}
           </span>
+        )}
+        {(costCenters.length > 0 || task.costCenter) && (
+          <TaskCostCenterPopover
+            taskId={task.id}
+            costCenterId={task.costCenterId}
+          >
+            <button
+              type="button"
+              data-task-action="costCenter"
+              className={chip}
+            >
+              <CostCenterValue costCenter={task.costCenter} />
+            </button>
+          </TaskCostCenterPopover>
         )}
         <TaskCustomFieldChips
           taskId={taskId}

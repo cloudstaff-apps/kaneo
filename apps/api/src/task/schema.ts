@@ -89,6 +89,10 @@ export const createTaskBody = z.object({
   customFields: z
     .array(z.object({ fieldId: z.string(), value: z.string() }))
     .optional(),
+  costCenterId: z.string().optional().openapi({
+    description:
+      "An active cost center. Required unless the project has a default cost center, which is used when omitted.",
+  }),
 });
 
 export const updateTaskBody = z.object({

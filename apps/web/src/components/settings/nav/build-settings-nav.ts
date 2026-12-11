@@ -11,6 +11,7 @@ import {
   ScrollText,
   Server,
   Settings,
+  Landmark,
   Settings2,
   Shield,
   ShieldCheck,
@@ -84,6 +85,12 @@ const ADMIN_LINKS = [
     labelKey: "settings:adminSettings.title",
     to: "/dashboard/settings/admin/settings",
     icon: Settings2,
+  },
+  {
+    id: "admin-cost-centers",
+    labelKey: "settings:adminCostCenters.title",
+    to: "/dashboard/settings/admin/cost-centers",
+    icon: Landmark,
   },
   {
     id: "admin-webhooks",

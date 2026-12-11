@@ -24,6 +24,8 @@ import type { CustomFieldDefinition } from "@/components/project/custom-fields/t
 import TaskDescriptionEditor from "@/components/task/task-description-editor";
 import TaskDueDatePicker from "@/components/task/task-due-date-picker";
 import { TaskRecurrenceBadge } from "@/components/task/task-recurrence-badge";
+import useGetCostCenters from "@/hooks/queries/cost-center/use-get-cost-centers";
+import useGetProjectDefaultCostCenter from "@/hooks/queries/cost-center/use-get-project-default-cost-center";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -81,6 +83,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { ProjectWithTasks } from "@/types/project";
 import type Task from "@/types/task";
 import type { TaskRecurrence } from "@/types/task/recurrence";
+import { CreateTaskCostCenterPicker } from "./create-task-cost-center-picker";
 import { getInitialTaskColumn } from "./initial-task-column";
 
 type CreateTaskModalProps = {
@@ -274,6 +277,19 @@ function CreateTaskModalContent({
     (candidate) => candidate.id === (explicitProjectId || selectedProjectId),
   );
   const resolvedProjectId = resolvedProject?.id ?? "";
+  const [costCenterId, setCostCenterId] = useState("");
+  const { data: costCenters = [] } = useGetCostCenters();
+  const { data: projectDefaultCostCenter } =
+    useGetProjectDefaultCostCenter(resolvedProjectId);
+  const defaultCostCenterId = projectDefaultCostCenter?.costCenter?.id;
+  useEffect(() => {
+    if (defaultCostCenterId)
+      setCostCenterId((current) => current || defaultCostCenterId);
+  }, [defaultCostCenterId]);
+  // Required only once an admin has added cost centers.
+  const costCenterMissing =
+    costCenters.length > 0 &&
+    !costCenters.some((costCenter) => costCenter.id === costCenterId);
   const { data: projectMembers } = useGetProjectMembers({
     workspaceId: workspace?.id || "",
     projectId: resolvedProjectId,
@@ -544,6 +560,14 @@ function CreateTaskModalContent({
     )
       return;
 
+    if (costCenterMissing) {
+      setShowMissingRequired(true);
+      e.currentTarget
+        .querySelector<HTMLElement>("[data-cost-center-picker]")
+        ?.focus();
+      return;
+    }
+
     if (missingRequired.length > 0) {
       setShowMissingRequired(true);
       e.currentTarget
@@ -576,6 +600,7 @@ function CreateTaskModalContent({
           startDate: startDate ? startDate.toISOString() : undefined,
           dueDate: dueDate ? dueDate.toISOString() : undefined,
           recurrence: canSetRecurrence ? (recurrence ?? undefined) : undefined,
+          costCenterId: costCenterId || undefined,
           status: submitStatus,
           draftAssetIds: stagedAssetsRef.current.filter((id) =>
             description.includes(`/asset/${id}`),
@@ -1011,6 +1036,15 @@ function CreateTaskModalContent({
                   </div>
                 </PopoverContent>
               </Popover>
+
+              {costCenters.length > 0 && (
+                <CreateTaskCostCenterPicker
+                  costCenters={costCenters}
+                  value={costCenterId}
+                  onChange={setCostCenterId}
+                  showMissing={showMissingRequired}
+                />
+              )}
 
               <Popover open={assigneeOpen} onOpenChange={setAssigneeOpen}>
                 <PopoverTrigger asChild>
