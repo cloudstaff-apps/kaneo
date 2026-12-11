@@ -8,6 +8,7 @@ import { resetTestDatabase } from "./helpers/database";
 import {
   createProjectFixture,
   createWorkspaceMember,
+  ensureCostCenterFixture,
 } from "./helpers/fixtures";
 
 beforeEach(async () => {
@@ -101,6 +102,7 @@ describe("task assignees stay inside the workspace", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        costCenterId: await ensureCostCenterFixture(),
         title: "Cross-workspace assignment",
         description: "",
         priority: "low",
@@ -224,6 +226,7 @@ describe("every assignee write path is workspace scoped", () => {
         description: "",
         priority: "low",
         position: 1,
+        costCenterId: null,
         userId: outsider.user.id,
       }),
     });

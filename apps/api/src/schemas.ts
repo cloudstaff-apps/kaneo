@@ -22,6 +22,13 @@ export const projectSchema = v.object({
   position: v.number(),
 });
 
+export const costCenterSchema = v.object({
+  id: v.string(),
+  code: v.string(),
+  name: v.string(),
+  isActive: v.boolean(),
+});
+
 export const taskSchema = v.object({
   id: v.string(),
   projectId: v.string(),
@@ -40,6 +47,8 @@ export const taskSchema = v.object({
   ] as const),
   startDate: v.optional(v.date()),
   dueDate: v.optional(v.date()),
+  costCenterId: v.nullable(v.string()),
+  costCenter: v.nullable(costCenterSchema),
   createdAt: v.date(),
 });
 
@@ -56,6 +65,7 @@ export const activitySchema = v.object({
     "due_date_changed",
     "title_changed",
     "description_changed",
+    "cost_center_changed",
     "create",
   ] as const),
   createdAt: v.date(),

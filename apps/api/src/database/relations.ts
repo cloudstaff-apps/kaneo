@@ -6,6 +6,7 @@ import {
   assetTable,
   columnTable,
   commentTable,
+  costCenterTable,
   externalLinkTable,
   githubIntegrationTable,
   integrationTable,
@@ -145,6 +146,10 @@ export const taskTableRelations = relations(taskTable, ({ one, many }) => ({
   column: one(columnTable, {
     fields: [taskTable.columnId],
     references: [columnTable.id],
+  }),
+  costCenter: one(costCenterTable, {
+    fields: [taskTable.costCenterId],
+    references: [costCenterTable.id],
   }),
   timeEntries: many(timeEntryTable),
   activities: many(activityTable),
@@ -391,3 +396,10 @@ export const commentTableRelations = relations(commentTable, ({ one }) => ({
     references: [userTable.id],
   }),
 }));
+
+export const costCenterTableRelations = relations(
+  costCenterTable,
+  ({ many }) => ({
+    tasks: many(taskTable),
+  }),
+);

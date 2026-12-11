@@ -36,6 +36,7 @@ describe("createTask", () => {
         undefined,
         undefined,
         "no-priority",
+        "cc-1",
       );
 
       expect(mocks.post).toHaveBeenCalledWith({
@@ -46,11 +47,32 @@ describe("createTask", () => {
           startDate: undefined,
           dueDate: undefined,
           priority: "no-priority",
+          costCenterId: "cc-1",
         },
         param: { projectId: "project-1" },
       });
     },
   );
+
+  it("sends the required cost center", async () => {
+    await createTask(
+      "Costed task",
+      "",
+      "project-1",
+      undefined,
+      "to-do",
+      undefined,
+      undefined,
+      "no-priority",
+      "cc-42",
+    );
+
+    expect(mocks.post).toHaveBeenCalledWith(
+      expect.objectContaining({
+        json: expect.objectContaining({ costCenterId: "cc-42" }),
+      }),
+    );
+  });
 
   it("preserves an assigned userId", async () => {
     await createTask(
@@ -62,6 +84,7 @@ describe("createTask", () => {
       undefined,
       undefined,
       "no-priority",
+      "cc-1",
     );
 
     expect(mocks.post).toHaveBeenCalledWith(

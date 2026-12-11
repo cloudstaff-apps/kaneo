@@ -398,6 +398,34 @@ export const workflowRuleTable = pgTable(
   ],
 );
 
+/**
+ * Instance-wide cost centers. Deliberately has no workspace/project column:
+ * the same list applies to every task in every workspace. Rows are never
+ * hard-deleted while tasks reference them (ON DELETE RESTRICT on the task
+ * FK); retire one by setting `is_active = false`.
+ */
+export const costCenterTable = pgTable(
+  "cost_center",
+  {
+    id: text("id")
+      .$defaultFn(() => createId())
+      .primaryKey(),
+    code: text("code").notNull(),
+    name: text("name").notNull(),
+    isActive: boolean("is_active").default(true).notNull(),
+    sortOrder: integer("sort_order").default(0).notNull(),
+    createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { mode: "date" })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    unique("cost_center_code_unique").on(table.code),
+    index("cost_center_active_sort_idx").on(table.isActive, table.sortOrder),
+  ],
+);
+
 export const taskTable = pgTable(
   "task",
   {
@@ -424,6 +452,13 @@ export const taskTable = pgTable(
       onUpdate: "cascade",
     }),
     priority: text("priority").default("low").notNull(),
+    // Nullable at the DB level so existing tasks (and tasks created by
+    // integrations/imports) need no backfill; "required" is enforced by the
+    // user-facing create/update endpoints.
+    costCenterId: text("cost_center_id").references(() => costCenterTable.id, {
+      onDelete: "restrict",
+      onUpdate: "cascade",
+    }),
     startDate: timestamp("start_date", { mode: "date" }),
     dueDate: timestamp("due_date", { mode: "date" }),
     createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
@@ -437,6 +472,7 @@ export const taskTable = pgTable(
     index("task_dueDate_idx").on(table.dueDate),
     index("task_assigneeId_idx").on(table.userId),
     index("task_columnId_idx").on(table.columnId),
+    index("task_costCenterId_idx").on(table.costCenterId),
     unique("task_project_number_unique").on(table.projectId, table.number),
   ],
 );

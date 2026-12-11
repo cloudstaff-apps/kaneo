@@ -16,6 +16,7 @@ export type TaskUpdatePatch = {
   startDate?: string | null;
   dueDate?: string | null;
   userId?: string | null;
+  costCenterId?: string;
 };
 
 /**
@@ -24,7 +25,7 @@ export type TaskUpdatePatch = {
 export function buildFullTaskUpdateBody(
   existing: Record<string, unknown>,
   patch: TaskUpdatePatch,
-): Record<string, string | number | undefined> {
+): Record<string, string | number | null | undefined> {
   const positionRaw = patch.position ?? existing.position;
   const position =
     typeof positionRaw === "number"
@@ -94,13 +95,22 @@ export function buildFullTaskUpdateBody(
     patch.dueDate !== undefined ? patch.dueDate : existing.dueDate,
   );
 
-  const body: Record<string, string | number | undefined> = {
+  const body: Record<string, string | number | null | undefined> = {
     title,
     description,
     status,
     priority: priorityRaw,
     projectId,
     position,
+    // Always send the cost center: the API requires it on a full update. A
+    // legacy task that never had one round-trips as null, which the API
+    // accepts only while the stored value is also empty.
+    costCenterId:
+      typeof patch.costCenterId === "string"
+        ? patch.costCenterId
+        : typeof existing.costCenterId === "string"
+          ? existing.costCenterId
+          : null,
   };
 
   if (startDate !== undefined) {

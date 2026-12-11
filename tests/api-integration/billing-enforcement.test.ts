@@ -6,6 +6,7 @@ import { resetTestDatabase } from "./helpers/database";
 import {
   createProjectFixture,
   createWorkspaceMember,
+  ensureCostCenterFixture,
 } from "./helpers/fixtures";
 
 const CLOUD_ENV = {
@@ -15,15 +16,17 @@ const CLOUD_ENV = {
 };
 const saved: Record<string, string | undefined> = {};
 
-function createTask(
+async function createTask(
   app: ReturnType<typeof createApp>["app"],
   projectId: string,
 ) {
+  const costCenterId = await ensureCostCenterFixture();
   return app.request(`/api/task/${projectId}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       title: "Billing gate task",
+      costCenterId,
       description: "",
       priority: "low",
       status: "to-do",

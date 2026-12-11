@@ -5,7 +5,7 @@ import {
   redirect,
   useLocation,
 } from "@tanstack/react-router";
-import { CreditCard, Settings, Shield, Tag } from "lucide-react";
+import { CreditCard, Landmark, Settings, Shield, Tag } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import SettingsSidebar from "@/components/SettingsSidebar";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -69,6 +69,9 @@ function RouteComponent() {
   const { workspace, role } = useWorkspacePermission();
   const { data: config } = useGetConfig();
   const location = useLocation();
+  // Cost Centers are instance-wide, so only instance admins see that page.
+  const { data: session } = authClient.useSession();
+  const isInstanceAdmin = session?.user?.role === "admin";
   const menuItems = [
     {
       title: t("settings:workspaceGeneral.title"),
@@ -85,6 +88,15 @@ function RouteComponent() {
       url: "/dashboard/settings/workspace/labels",
       icon: Tag,
     },
+    ...(isInstanceAdmin
+      ? [
+          {
+            title: t("settings:costCenters.navLabel"),
+            url: "/dashboard/settings/workspace/cost-centers",
+            icon: Landmark,
+          },
+        ]
+      : []),
     ...(config?.billingEnabled
       ? [
           {

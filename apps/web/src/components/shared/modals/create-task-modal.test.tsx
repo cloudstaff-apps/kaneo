@@ -41,6 +41,16 @@ vi.mock("@/hooks/mutations/task/use-update-task", () => ({
   useUpdateTask: () => ({ mutateAsync: vi.fn() }),
 }));
 
+vi.mock("@/hooks/queries/cost-center/use-get-cost-centers", () => ({
+  useGetCostCenters: () => ({
+    data: [
+      { id: "cc-1", code: "CC-1", name: "Engineering", isActive: true },
+      { id: "cc-2", code: "CC-2", name: "Sales", isActive: true },
+    ],
+    isLoading: false,
+  }),
+}));
+
 vi.mock("@/hooks/queries/label/use-get-labels-by-workspace", () => ({
   default: () => ({ data: [] }),
 }));
@@ -105,6 +115,10 @@ describe("CreateTaskModal project picker", () => {
       ),
       { target: { value: "Picked project task" } },
     );
+    fireEvent.click(
+      screen.getByRole("button", { name: "tasks:costCenter.label" }),
+    );
+    fireEvent.click(await screen.findByText("CC-2 - Sales"));
     fireEvent.submit(document.querySelector("form") as HTMLFormElement);
 
     await vi.waitFor(() => {
@@ -112,9 +126,31 @@ describe("CreateTaskModal project picker", () => {
         expect.objectContaining({
           title: "Picked project task",
           projectId: "project-2",
+          costCenterId: "cc-2",
         }),
       );
     });
+  });
+
+  it("blocks submit with an inline error until a cost center is chosen", async () => {
+    useLocation.mockReturnValue({
+      pathname: "/dashboard/workspace/workspace-1/project/project-1/board",
+    });
+
+    render(<CreateTaskModal open onClose={vi.fn()} />);
+
+    fireEvent.change(
+      screen.getByPlaceholderText(
+        "common:modals.createTask.taskTitlePlaceholder",
+      ),
+      { target: { value: "No cost center" } },
+    );
+    fireEvent.submit(document.querySelector("form") as HTMLFormElement);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "tasks:costCenter.required",
+    );
+    expect(createTask).not.toHaveBeenCalled();
   });
 
   it("hides the picker when a project is in scope from the route", () => {

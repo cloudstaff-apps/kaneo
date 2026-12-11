@@ -1,4 +1,10 @@
-import { Calendar, CircleAlert, History, UserRound } from "lucide-react";
+import {
+  Calendar,
+  CircleAlert,
+  History,
+  Landmark,
+  UserRound,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import useActiveWorkspace from "@/hooks/queries/workspace/use-active-workspace";
 import useGetWorkspaceUsers from "@/hooks/queries/workspace-users/use-get-workspace-users";
@@ -55,6 +61,8 @@ function getActivityTypeIcon(type: string) {
       return <History className={iconClass} />;
     case "priority_changed":
       return <CircleAlert className={iconClass} />;
+    case "cost_center_changed":
+      return <Landmark className={iconClass} />;
     case "due_date_changed":
       return <Calendar className={iconClass} />;
     case "assignee_changed":
@@ -170,6 +178,27 @@ function renderActivityContent({
 }) {
   const content = activity.content || "";
   const eventData = getEventDataRecord(activity.eventData);
+
+  if (activity.type === "cost_center_changed") {
+    const describe = (code: unknown, name: unknown) =>
+      code ? (name ? `${code} - ${name}` : String(code)) : null;
+    const from = describe(
+      eventData?.oldCostCenterCode,
+      eventData?.oldCostCenterName,
+    );
+    const to = describe(
+      eventData?.newCostCenterCode,
+      eventData?.newCostCenterName,
+    );
+
+    return (
+      <span className="text-sm text-muted-foreground">
+        {from
+          ? t("activity:changedCostCenter", { from, to: to ?? "" })
+          : t("activity:setCostCenter", { to: to ?? "" })}
+      </span>
+    );
+  }
 
   if (activity.type === "priority_changed") {
     if (eventData) {

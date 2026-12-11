@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import createTask, {
   type CreateTaskRequest,
 } from "@/fetchers/task/create-task";
+import { rememberCostCenterId } from "@/lib/last-cost-center";
 
 function useCreateTask() {
   const queryClient = useQueryClient();
@@ -16,6 +17,7 @@ function useCreateTask() {
       startDate,
       dueDate,
       priority,
+      costCenterId,
     }: CreateTaskRequest) =>
       createTask(
         title,
@@ -26,8 +28,10 @@ function useCreateTask() {
         startDate ? new Date(startDate) : undefined,
         dueDate ? new Date(dueDate) : undefined,
         priority,
+        costCenterId,
       ),
     onSuccess: (_data, variables) => {
+      rememberCostCenterId(variables.costCenterId);
       void queryClient.invalidateQueries({
         queryKey: ["tasks", variables.projectId],
       });

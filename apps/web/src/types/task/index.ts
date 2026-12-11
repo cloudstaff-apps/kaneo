@@ -15,6 +15,14 @@ type TaskExternalLink = {
   metadata: Record<string, unknown> | null;
 };
 
+export type TaskCostCenter = {
+  id: string;
+  code: string;
+  name: string;
+  /** Present on task reads; a retired cost center stays on its tasks. */
+  isActive?: boolean;
+};
+
 type Task = {
   id: string;
   title: string;
@@ -33,6 +41,8 @@ type Task = {
   assigneeImage?: string | null;
   projectId: string;
   columnId?: string | null;
+  costCenterId?: string | null;
+  costCenter?: TaskCostCenter | null;
   labels?: TaskLabel[];
   externalLinks?: TaskExternalLink[];
 };

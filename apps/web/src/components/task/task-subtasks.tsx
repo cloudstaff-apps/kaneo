@@ -3,6 +3,7 @@ import { AnimatePresence } from "framer-motion";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import CostCenterPicker from "@/components/cost-center/cost-center-picker";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -25,10 +26,12 @@ import { useDeleteTask } from "@/hooks/mutations/task/use-delete-task";
 import { useUpdateTaskStatus } from "@/hooks/mutations/task/use-update-task-status";
 import useCreateTaskRelation from "@/hooks/mutations/task-relation/use-create-task-relation";
 import { useGetColumns } from "@/hooks/queries/column/use-get-columns";
+import { useGetCostCenters } from "@/hooks/queries/cost-center/use-get-cost-centers";
 import useGetTaskRelations from "@/hooks/queries/task-relation/use-get-task-relations";
 import useActiveWorkspace from "@/hooks/queries/workspace/use-active-workspace";
 import { useGetActiveWorkspaceUsers } from "@/hooks/queries/workspace-users/use-get-active-workspace-users";
 import { useWorkspacePermission } from "@/hooks/use-workspace-permission";
+import { getLastCostCenterId } from "@/lib/last-cost-center";
 import { toast } from "@/lib/toast";
 import queryClient from "@/query-client";
 import type Task from "@/types/task";
@@ -39,6 +42,8 @@ type TaskSubtasksProps = {
   projectId: string;
   workspaceId: string;
   parentStatus: string;
+  /** New subtasks start with the parent's cost center while it is active. */
+  parentCostCenterId?: string | null;
 };
 
 export default function TaskSubtasks({
@@ -46,12 +51,15 @@ export default function TaskSubtasks({
   projectId,
   workspaceId,
   parentStatus,
+  parentCostCenterId,
 }: TaskSubtasksProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [isOpen, setIsOpen] = useState(true);
   const [isAdding, setIsAdding] = useState(false);
   const [newTitle, setNewTitle] = useState("");
+  const [newCostCenterId, setNewCostCenterId] = useState<string | null>(null);
+  const { data: activeCostCenters = [] } = useGetCostCenters();
   const [deleteTaskId, setDeleteTaskId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [focusedIndex, setFocusedIndex] = useState(-1);
@@ -258,8 +266,27 @@ export default function TaskSubtasks({
     toggleSelection,
   ]);
 
+  // Pre-fill the quick-add picker: the parent's cost center, else the one this
+  // browser used last, provided it is still active. The user can change it,
+  // and the Add button stays disabled until there is a value.
+  useEffect(() => {
+    if (!isAdding) return;
+    setNewCostCenterId((currentId) => {
+      if (currentId) return currentId;
+      const isActive = (id: string | null | undefined) =>
+        Boolean(id && activeCostCenters.some((cc) => cc.id === id));
+      if (isActive(parentCostCenterId)) return parentCostCenterId ?? null;
+      const lastUsed = getLastCostCenterId();
+      return isActive(lastUsed) ? lastUsed : null;
+    });
+  }, [activeCostCenters, isAdding, parentCostCenterId]);
+
   const handleAddSubtask = async () => {
     if (!canCreate || !canEdit || !newTitle.trim()) return;
+    if (!newCostCenterId) {
+      toast.error(t("tasks:costCenter.required"));
+      return;
+    }
     const initialStatus = parentStatus === "planned" ? "planned" : todoSlug;
     if (!initialStatus) return;
 
@@ -270,6 +297,7 @@ export default function TaskSubtasks({
         projectId,
         status: initialStatus,
         priority: "no-priority",
+        costCenterId: newCostCenterId,
       });
 
       await createRelation.mutateAsync({
@@ -417,11 +445,21 @@ export default function TaskSubtasks({
                 }}
                 autoFocus
               />
+              <CostCenterPicker
+                value={newCostCenterId}
+                onChange={setNewCostCenterId}
+                invalid={!newCostCenterId}
+                align="end"
+                className="max-w-48 shrink-0"
+              />
               <Button
                 size="xs"
                 onClick={handleAddSubtask}
                 disabled={
-                  !newTitle.trim() || createTask.isPending || !canCreateSubtask
+                  !newTitle.trim() ||
+                  !newCostCenterId ||
+                  createTask.isPending ||
+                  !canCreateSubtask
                 }
               >
                 {t("tasks:subtasks.addAction")}

@@ -2,6 +2,7 @@ import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import db from "../../database";
 import {
   activityTable,
+  costCenterTable,
   projectTable,
   taskTable,
   userTable,
@@ -10,6 +11,20 @@ import {
 } from "../../database/schema";
 import { escapeLikePattern } from "../like-pattern";
 import { TASK_SHORT_ID_PATTERN } from "../task-short-id";
+
+function toCostCenter(task: {
+  costCenterId: string | null;
+  costCenterCode: string | null;
+  costCenterName: string | null;
+}) {
+  return task.costCenterId && task.costCenterCode && task.costCenterName
+    ? {
+        id: task.costCenterId,
+        code: task.costCenterCode,
+        name: task.costCenterName,
+      }
+    : null;
+}
 
 type SearchParams = {
   query: string;
@@ -45,6 +60,7 @@ type SearchResult = {
   projectSlug?: string;
   priority?: string;
   status?: string;
+  costCenter?: { id: string; code: string; name: string } | null;
 };
 
 function toDisplayCase(value: string) {
@@ -178,6 +194,9 @@ async function globalSearch(params: SearchParams): Promise<{
           taskNumber: taskTable.number,
           priority: taskTable.priority,
           status: taskTable.status,
+          costCenterId: costCenterTable.id,
+          costCenterCode: costCenterTable.code,
+          costCenterName: costCenterTable.name,
         })
         .from(taskTable)
         .leftJoin(projectTable, eq(taskTable.projectId, projectTable.id))
@@ -186,6 +205,10 @@ async function globalSearch(params: SearchParams): Promise<{
           eq(projectTable.workspaceId, workspaceTable.id),
         )
         .leftJoin(userTable, eq(taskTable.userId, userTable.id))
+        .leftJoin(
+          costCenterTable,
+          eq(taskTable.costCenterId, costCenterTable.id),
+        )
         .where(
           and(
             workspaceFilter,
@@ -219,6 +242,7 @@ async function globalSearch(params: SearchParams): Promise<{
           taskNumber: task.taskNumber || undefined,
           priority: task.priority || undefined,
           status: task.status,
+          costCenter: toCostCenter(task),
         });
       }
     }
@@ -248,12 +272,16 @@ async function globalSearch(params: SearchParams): Promise<{
         taskNumber: taskTable.number,
         priority: taskTable.priority,
         status: taskTable.status,
+        costCenterId: costCenterTable.id,
+        costCenterCode: costCenterTable.code,
+        costCenterName: costCenterTable.name,
         relevanceScore: taskRelevanceScore.as("relevanceScore"),
       })
       .from(taskTable)
       .leftJoin(projectTable, eq(taskTable.projectId, projectTable.id))
       .leftJoin(workspaceTable, eq(projectTable.workspaceId, workspaceTable.id))
       .leftJoin(userTable, eq(taskTable.userId, userTable.id))
+      .leftJoin(costCenterTable, eq(taskTable.costCenterId, costCenterTable.id))
       .where(
         and(
           workspaceFilter,
@@ -288,6 +316,7 @@ async function globalSearch(params: SearchParams): Promise<{
         taskNumber: task.taskNumber || undefined,
         priority: task.priority || undefined,
         status: task.status,
+        costCenter: toCostCenter(task),
       });
     }
   }

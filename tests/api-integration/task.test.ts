@@ -8,6 +8,7 @@ import { resetTestDatabase } from "./helpers/database";
 import {
   createProjectFixture,
   createWorkspaceMember,
+  ensureCostCenterFixture,
 } from "./helpers/fixtures";
 
 describe("API integration: task creation", () => {
@@ -30,6 +31,7 @@ describe("API integration: task creation", () => {
         "content-type": "application/json",
       },
       body: JSON.stringify({
+        costCenterId: await ensureCostCenterFixture(),
         title: "Unauthorized task",
         description: "Should not be created",
         priority: "low",
@@ -74,6 +76,7 @@ describe("API integration: task creation", () => {
         "content-type": "application/json",
       },
       body: JSON.stringify({
+        costCenterId: await ensureCostCenterFixture(),
         title: "Ship integration flow",
         description: "Cover the first create-task path",
         priority: "high",
@@ -151,6 +154,7 @@ describe("API integration: task creation", () => {
         "content-type": "application/json",
       },
       body: JSON.stringify({
+        costCenterId: await ensureCostCenterFixture(),
         title: "Forbidden task",
         description: "Should not be created",
         priority: "low",
@@ -188,6 +192,7 @@ describe("API integration: task creation", () => {
         "content-type": "application/json",
       },
       body: JSON.stringify({
+        costCenterId: await ensureCostCenterFixture(),
         title: "Plan release cut",
         description: "Track optional fields too",
         priority: "medium",
@@ -248,6 +253,7 @@ describe("API integration: task creation", () => {
         "content-type": "application/json",
       },
       body: JSON.stringify({
+        costCenterId: await ensureCostCenterFixture(),
         title: "Future status task",
         description: "Status does not map to a seeded column",
         priority: "low",
@@ -297,6 +303,7 @@ describe("API integration: task creation", () => {
         "content-type": "application/json",
       },
       body: JSON.stringify({
+        costCenterId: await ensureCostCenterFixture(),
         title: "Ghost assignee task",
         description: "Should fail because the assignee does not exist",
         priority: "low",
@@ -338,6 +345,7 @@ describe("API integration: task creation", () => {
         "content-type": "application/json",
       },
       body: JSON.stringify({
+        costCenterId: await ensureCostCenterFixture(),
         title: "Padded assignee task",
         description: "Whitespace around userId should be trimmed",
         priority: "medium",
@@ -390,6 +398,7 @@ describe("API integration: task creation", () => {
           "content-type": "application/json",
         },
         body: JSON.stringify({
+          costCenterId: await ensureCostCenterFixture(),
           title,
           description: "Blank userId means unassigned",
           priority: "low",

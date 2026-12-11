@@ -13,6 +13,7 @@ import { HTTPException } from "hono/http-exception";
 import db from "../../database";
 import {
   columnTable,
+  costCenterTable,
   externalLinkTable,
   labelTable,
   projectTable,
@@ -136,6 +137,13 @@ async function getTasks(projectId: string, options: GetTasksOptions = {}) {
     assigneeId: userTable.id,
     assigneeImage: userTable.image,
     projectId: taskTable.projectId,
+    costCenterId: taskTable.costCenterId,
+    costCenter: {
+      id: costCenterTable.id,
+      code: costCenterTable.code,
+      name: costCenterTable.name,
+      isActive: costCenterTable.isActive,
+    },
   };
 
   const query = db
@@ -143,6 +151,7 @@ async function getTasks(projectId: string, options: GetTasksOptions = {}) {
     .from(taskTable)
     .leftJoin(userTable, eq(taskTable.userId, userTable.id))
     .leftJoin(projectTable, eq(taskTable.projectId, projectTable.id))
+    .leftJoin(costCenterTable, eq(taskTable.costCenterId, costCenterTable.id))
     .where(whereClause)
     .orderBy(orderByClause);
 

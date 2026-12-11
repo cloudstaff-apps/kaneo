@@ -245,6 +245,24 @@ subscribeToEvent<{
 subscribeToEvent<{
   taskId: string;
   userId: string;
+  oldCostCenterCode: string | null;
+  oldCostCenterName: string | null;
+  newCostCenterCode: string | null;
+  newCostCenterName: string | null;
+  title: string;
+  type: string;
+}>("task.cost_center_changed", async (data) => {
+  await createActivity(data.taskId, data.type, data.userId, null, {
+    oldCostCenterCode: data.oldCostCenterCode,
+    oldCostCenterName: data.oldCostCenterName,
+    newCostCenterCode: data.newCostCenterCode,
+    newCostCenterName: data.newCostCenterName,
+  });
+});
+
+subscribeToEvent<{
+  taskId: string;
+  userId: string;
   title: string;
   type: string;
 }>("task.unassigned", async (data) => {

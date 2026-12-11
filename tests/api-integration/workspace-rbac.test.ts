@@ -8,6 +8,7 @@ import { resetTestDatabase } from "./helpers/database";
 import {
   createProjectFixture,
   createWorkspaceMember,
+  ensureCostCenterFixture,
 } from "./helpers/fixtures";
 
 type CreateTaskBody = {
@@ -57,11 +58,13 @@ async function postCreateTask(
   projectId: string,
   body: Partial<CreateTaskBody> = {},
 ) {
+  const costCenterId = await ensureCostCenterFixture();
   return app.request(`/api/task/${projectId}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       title: "RBAC probe",
+      costCenterId,
       description: "",
       priority: "low",
       status: "to-do",
@@ -210,6 +213,7 @@ describe("API integration: workspace RBAC enforcement", () => {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
+            costCenterId: await ensureCostCenterFixture(),
             title: "Cross-workspace probe",
             description: "",
             priority: "low",
@@ -581,6 +585,7 @@ describe("API integration: workspace RBAC enforcement", () => {
           status: "to-do",
           projectId: project.id,
           position: 1,
+          costCenterId: null,
         }),
       });
       expect(response.status).toBe(200);
@@ -606,6 +611,7 @@ describe("API integration: workspace RBAC enforcement", () => {
           status: "to-do",
           projectId: project.id,
           position: 1,
+          costCenterId: null,
           userId: member.user.id,
         }),
       });
@@ -638,6 +644,7 @@ describe("API integration: workspace RBAC enforcement", () => {
           status: "to-do",
           projectId: project.id,
           position: 1,
+          costCenterId: null,
           userId: member.user.id,
         }),
       });
@@ -669,6 +676,7 @@ describe("API integration: workspace RBAC enforcement", () => {
           status: "to-do",
           projectId: project.id,
           position: 1,
+          costCenterId: null,
           userId: "",
         }),
       });
@@ -700,6 +708,7 @@ describe("API integration: workspace RBAC enforcement", () => {
           status: "to-do",
           projectId: project.id,
           position: 1,
+          costCenterId: null,
           userId: admin.user.id,
         }),
       });
@@ -731,6 +740,7 @@ describe("API integration: workspace RBAC enforcement", () => {
           status: "to-do",
           projectId: project.id,
           position: 1,
+          costCenterId: null,
         }),
       });
       expect(response.status).toBe(403);

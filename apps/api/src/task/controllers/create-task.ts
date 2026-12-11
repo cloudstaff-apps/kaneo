@@ -1,5 +1,6 @@
 import { and, eq, max } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
+import { resolveCostCenterForCreate } from "../../cost-center/cost-center-service";
 import db from "../../database";
 import { columnTable, taskTable, userTable } from "../../database/schema";
 import { publishEvent } from "../../events";
@@ -20,6 +21,7 @@ async function createTask({
   dueDate,
   description,
   priority,
+  costCenterId,
 }: {
   projectId: string;
   currentUserId: string;
@@ -30,11 +32,15 @@ async function createTask({
   dueDate?: Date;
   description?: string;
   priority?: string;
+  /** Required; validated as a single id of an active cost center. */
+  costCenterId: unknown;
 }) {
   const resolvedStatus = status || "to-do";
   const resolvedPriority = priority || "no-priority";
 
   const normalizedUserId = userId?.trim() || undefined;
+
+  const costCenter = await resolveCostCenterForCreate(costCenterId);
 
   await assertValidTaskStatus(resolvedStatus, projectId);
 
@@ -88,6 +94,7 @@ async function createTask({
         dueDate: dueDate || null,
         description: description || "",
         priority: resolvedPriority,
+        costCenterId: costCenter.id,
         number: taskNumber,
         position: nextPosition,
       })
@@ -114,6 +121,7 @@ async function createTask({
   return {
     ...createdTask,
     assigneeName: assignee?.name,
+    costCenter,
   };
 }
 

@@ -40,6 +40,7 @@ import {
 } from "./controllers/require-task-permission";
 import updateTask from "./controllers/update-task";
 import updateTaskAssignee from "./controllers/update-task-assignee";
+import updateTaskCostCenter from "./controllers/update-task-cost-center";
 import updateTaskDescription from "./controllers/update-task-description";
 import updateTaskDueDate from "./controllers/update-task-due-date";
 import updateTaskPriority from "./controllers/update-task-priority";
@@ -197,6 +198,14 @@ const task = new Hono<{
         priority: v.picklist(VALID_PRIORITIES),
         status: v.string(),
         userId: v.optional(v.string()),
+        costCenterId: v.optional(
+          v.pipe(
+            v.unknown(),
+            v.description(
+              "Required. Id of one active cost center (GET /cost-centers).",
+            ),
+          ),
+        ),
       }),
     ),
     workspaceAccess.fromProject("projectId"),
@@ -212,6 +221,7 @@ const task = new Hono<{
         priority,
         status,
         userId,
+        costCenterId,
       } = c.req.valid("json");
 
       const parsedStartDate =
@@ -235,6 +245,7 @@ const task = new Hono<{
         dueDate: parsedDueDate,
         priority,
         status,
+        costCenterId,
       });
 
       return c.json(task);
@@ -342,6 +353,14 @@ const task = new Hono<{
         projectId: v.string(),
         position: v.number(),
         userId: v.optional(v.string()),
+        costCenterId: v.optional(
+          v.pipe(
+            v.unknown(),
+            v.description(
+              "Required. Id of one active cost center, or the task's current one. null only for a task that has never had one.",
+            ),
+          ),
+        ),
       }),
     ),
     workspaceAccess.fromTask(),
@@ -360,6 +379,7 @@ const task = new Hono<{
         projectId,
         position,
         userId,
+        costCenterId,
       } = c.req.valid("json");
 
       const currentUserId = c.get("userId");
@@ -387,6 +407,7 @@ const task = new Hono<{
         position,
         userId,
         currentUserId,
+        costCenterId,
       );
 
       return c.json(task);
@@ -614,6 +635,41 @@ const task = new Hono<{
     },
   )
 
+  .put(
+    "/cost-center/:id",
+    describeRoute({
+      operationId: "updateTaskCostCenter",
+      tags: ["Tasks"],
+      description:
+        "Set the cost center of a task (one active cost center; cannot be cleared)",
+      responses: {
+        200: {
+          description: "Task cost center updated successfully",
+          content: {
+            "application/json": { schema: resolver(taskSchema) },
+          },
+        },
+      },
+    }),
+    validator("param", v.object({ id: v.string() })),
+    validator("json", v.object({ costCenterId: v.optional(v.unknown()) })),
+    workspaceAccess.fromTask(),
+    requireWorkspacePermission({ task: ["update"] }),
+    requireEntitlement,
+    async (c) => {
+      const { id } = c.req.valid("param");
+      const { costCenterId } = c.req.valid("json");
+      const currentUserId = c.get("userId");
+
+      const task = await updateTaskCostCenter({
+        id,
+        costCenterId,
+        currentUserId,
+      });
+
+      return c.json(task);
+    },
+  )
   .put(
     "/title/:id",
     describeRoute({
