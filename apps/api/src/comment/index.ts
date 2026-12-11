@@ -2,6 +2,7 @@ import { HTTPException } from "hono/http-exception";
 import { activitySchema } from "../activity/response";
 import {
   apiRouter,
+  type BaseVariables,
   createRoute,
   errorResponse,
   jsonResponse,
@@ -31,14 +32,15 @@ const getTaskCommentsRoute = createRoute({
   summary: "Get task comments",
   description:
     "Get every comment on a task, oldest first, each with its author's name and avatar.",
-  middleware: [workspaceAccess.fromTaskId()] as const,
+  middleware: [
+    workspaceAccess.fromTaskId(),
+    requireWorkspacePermission({ task: ["read"] }),
+  ] as const,
   request: { params: taskIdParam },
   responses: {
     200: jsonResponse("List of comments for the task", commentListSchema),
-    400: errorResponse(
-      "Unknown task, or its workspace could not be determined",
-    ),
-    403: errorResponse("No access to the task's workspace"),
+    403: errorResponse("No access to the project, or missing read permission"),
+    404: errorResponse("Task not found"),
   },
 });
 
@@ -63,10 +65,11 @@ const createTaskCommentRoute = createRoute({
   },
   responses: {
     200: jsonResponse("The created comment", activitySchema),
-    400: errorResponse("Invalid body, or unknown task"),
+    400: errorResponse("Invalid body"),
     403: errorResponse(
-      "No workspace access, missing task:update permission, or external attribution without workspace:manage_settings",
+      "No access to the project, missing task:update permission, or external attribution without workspace:manage_settings",
     ),
+    404: errorResponse("Task not found"),
   },
 });
 
@@ -90,7 +93,7 @@ const updateTaskCommentRoute = createRoute({
   },
   responses: {
     200: jsonResponse("The updated comment", activitySchema),
-    400: errorResponse("Invalid body, or unknown comment"),
+    400: errorResponse("Invalid body"),
     403: errorResponse("Not the author, or missing task:update permission"),
     404: errorResponse("Comment not found"),
   },
@@ -110,15 +113,12 @@ const deleteTaskCommentRoute = createRoute({
   request: { params: commentParam },
   responses: {
     200: jsonResponse("The deleted comment", activitySchema),
-    400: errorResponse(
-      "Unknown comment, or its workspace could not be determined",
-    ),
     403: errorResponse("Not the author, or missing task:update permission"),
     404: errorResponse("Comment not found"),
   },
 });
 
-const comment = apiRouter()
+const comment = apiRouter<BaseVariables & { workspaceId: string }>()
   .openapi(getTaskCommentsRoute, async (c) =>
     c.json(await getComments(c.req.valid("param").taskId), 200),
   )
@@ -142,7 +142,10 @@ const comment = apiRouter()
         ? { userName: externalUserName, source: externalSource }
         : undefined;
     return c.json(
-      await createComment(taskId, c.get("userId"), content, external),
+      await createComment(taskId, c.get("userId"), content, {
+        external,
+        workspaceId: c.get("workspaceId"),
+      }),
       200,
     );
   })

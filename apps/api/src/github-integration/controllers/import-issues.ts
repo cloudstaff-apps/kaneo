@@ -1,8 +1,17 @@
+import {
+  ProviderImportRateLimitError,
+  readProviderPage,
+} from "../../import/read-provider-page";
+import { runProviderPages } from "../../import/run-provider-pages";
+import { confirmedFieldLabels } from "../../plugins/sync/field-labels";
+import { acceptsIssue, readSyncRules } from "../../plugins/sync/rules";
+import { canSyncTask } from "../../plugins/sync/eligibility";
+import { importIssueLabels } from "../../plugins/sync/issue-labels";
+import { parseLinkMetadata } from "../../plugins/github/utils/parse-link-metadata";
 import { createId } from "@paralleldrive/cuid2";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import db from "../../database";
-import { publishEvent } from "../../events";
 import {
   activityTable,
   columnTable,
@@ -27,6 +36,7 @@ import { getVerifiedInstallationOctokit } from "../../plugins/github/utils/githu
 import { claimTaskNumber } from "../../task/controllers/claim-task-numbers";
 import { VIRTUAL_STATUSES } from "../../task/validate-task-fields";
 import { withGithubImportLock } from "../import-lock";
+import { publishImportNotifications } from "../publish-import-notifications";
 import {
   commentsPageSchema,
   fetchImportPage,
@@ -101,7 +111,7 @@ function conflict() {
 }
 
 export async function importIssues(projectId: string, runId?: string) {
-  return withGithubImportLock(projectId, async () => {
+  return withGithubImportLock(projectId, async (lease) => {
     const project = await db.query.projectTable.findFirst({
       where: eq(projectTable.id, projectId),
     });
@@ -126,32 +136,39 @@ export async function importIssues(projectId: string, runId?: string) {
       (!run || run.runId !== runId || run.state.repositoryId !== repositoryId)
     )
       throw conflict();
-    if (runId && run?.state.phase === "complete")
-      return importProgress(run.runId, run.state);
+    if (run && run.state.repositoryId === repositoryId) {
+      const resuming = runId || run.state.pendingNotifications?.length;
+      run = await publishImportNotifications(run, projectId, lease);
+      if (resuming && run.state.phase === "complete")
+        return importProgress(run.runId, run.state);
+    }
     if (
       !run ||
       run.state.phase === "complete" ||
       run.state.repositoryId !== repositoryId
     ) {
-      const [created] = await db
-        .insert(githubImportTable)
-        .values({
-          integrationId: integration.id,
-          state: initialImportState(repositoryId),
-        })
-        .onConflictDoUpdate({
-          target: githubImportTable.integrationId,
-          set: {
-            runId: createId(),
+      const [created] = await lease.transaction((tx) =>
+        tx
+          .insert(githubImportTable)
+          .values({
+            integrationId: integration.id,
             state: initialImportState(repositoryId),
-            updatedAt: new Date(),
-          },
-        })
-        .returning();
+          })
+          .onConflictDoUpdate({
+            target: githubImportTable.integrationId,
+            set: {
+              runId: createId(),
+              state: initialImportState(repositoryId),
+              updatedAt: new Date(),
+            },
+          })
+          .returning(),
+      );
       run = created;
     }
     if (!run) throw new Error("Failed to start import");
     let octokit: Awaited<ReturnType<typeof getVerifiedInstallationOctokit>>;
+    await lease.check();
     try {
       octokit = await getVerifiedInstallationOctokit(config, true);
     } catch {
@@ -160,25 +177,59 @@ export async function importIssues(projectId: string, runId?: string) {
           "GitHub repository could not be verified; check the integration and resume",
       });
     }
-    for (
-      let page = 0;
-      page < IMPORT_PAGES_PER_REQUEST && run.state.phase !== "complete";
-      page++
-    ) {
+    let checkpoint = run;
+    await runProviderPages(IMPORT_PAGES_PER_REQUEST, async () => {
+      if (checkpoint.state.phase === "complete") return false;
       let payload: unknown;
+      await lease.check();
       try {
-        payload = await fetchImportPage(octokit, config, run.state);
-      } catch {
+        payload = await readProviderPage(() =>
+          fetchImportPage(octokit, config, checkpoint.state),
+        );
+      } catch (error) {
         throw new HTTPException(502, {
-          message: "GitHub import paused; retry to resume saved progress",
+          message:
+            error instanceof ProviderImportRateLimitError
+              ? `${error.message} Retrying will resume saved progress.`
+              : "GitHub import paused; retry to resume saved progress",
         });
       }
-      const currentRun: typeof githubImportTable.$inferSelect = run;
+      const rules = readSyncRules(integration.config);
+      let admitted = rules !== null;
+      let scopeLabels: unknown = [];
+      if (
+        checkpoint.state.phase === "issues" &&
+        (rules?.incoming.mode === "labels" || rules?.outgoing.mode === "labels")
+      ) {
+        const parsed = issuesPageSchema.safeParse(payload);
+        const issue = parsed.success
+          ? parsed.data.repository.issues.nodes[0]
+          : undefined;
+        if (issue) {
+          await lease.check();
+          try {
+            const remote = await octokit.rest.issues.get({
+              owner: config.repositoryOwner,
+              repo: config.repositoryName,
+              issue_number: issue.number,
+              request: { timeout: 10_000 },
+            });
+            scopeLabels = remote.data.labels;
+            admitted = acceptsIssue(integration.config, scopeLabels);
+          } catch {
+            throw new HTTPException(502, {
+              message:
+                "Issue labels could not be read; resume the import later",
+            });
+          }
+        }
+      }
+      const currentRun: typeof githubImportTable.$inferSelect = checkpoint;
       const notifications = new Map<
         string,
         { type: ImportEvent; taskId: string }
       >();
-      run = await db.transaction(async (tx) => {
+      checkpoint = await lease.transaction(async (tx) => {
         const [currentProject] = await tx
           .select()
           .from(projectTable)
@@ -215,7 +266,13 @@ export async function importIssues(projectId: string, runId?: string) {
             for (const type of types)
               notifications.set(`${type}:${taskId}`, { type, taskId });
           },
+          admitted,
+          scopeLabels,
         );
+        state.pendingNotifications = [
+          ...notifications.values(),
+          { type: "project.updated" },
+        ];
         const [saved] = await tx
           .update(githubImportTable)
           .set({ state })
@@ -229,13 +286,14 @@ export async function importIssues(projectId: string, runId?: string) {
         if (!saved) throw conflict();
         return saved;
       });
-      // Each bounded page is durable before other clients refresh, including
-      // continuation pages that change labels, comments or linked resources.
-      for (const { type, taskId } of notifications.values())
-        await publishEvent(type, { projectId, taskId });
-      await publishEvent("project.updated", { projectId });
-    }
-    return importProgress(run.runId, run.state);
+      checkpoint = await publishImportNotifications(
+        checkpoint,
+        projectId,
+        lease,
+      );
+      return checkpoint.state.phase !== "complete";
+    });
+    return importProgress(checkpoint.runId, checkpoint.state);
   });
 }
 
@@ -277,6 +335,8 @@ async function applyPage(
   project: typeof projectTable.$inferSelect,
   config: GitHubConfig,
   announce: (taskId: string, ...types: ImportEvent[]) => void,
+  admitted = true,
+  scopeLabels: unknown = [],
 ) {
   if (state.phase === "issues") {
     const parsed = issuesPageSchema.safeParse(payload);
@@ -288,6 +348,14 @@ async function applyPage(
     const issue = page.nodes[0];
     if (!issue || Date.parse(issue.createdAt) > Date.parse(state.startedAt)) {
       state.moreIssues = false;
+      finishIssue(state);
+      return;
+    }
+    if (
+      !admitted &&
+      !(await findLink(tx, integrationId, "issue", issue.number))
+    ) {
+      state.skipped++;
       finishIssue(state);
       return;
     }
@@ -303,6 +371,7 @@ async function applyPage(
     state.currentIssue = {
       number: issue.number,
       taskId: task.id,
+      isNewTask: task.result === "imported",
       labelCursor: cursor(issue.labels.pageInfo, null),
       commentCursor: cursor(issue.comments.pageInfo, null),
       labelsRemaining,
@@ -315,7 +384,9 @@ async function applyPage(
         label.name.startsWith("priority:"),
       ),
     };
+    await importIssueLabels(task.id, project.workspaceId, scopeLabels, tx);
     await importLabels(tx, issue.labels.nodes, task.id, project.workspaceId);
+    await canSyncTask(task.id, integrationId, tx);
     await importComments(tx, issue.comments.nodes, task.id, state.startedAt);
     announce(task.id, "task.updated", "task.labels_updated", "comment.updated");
     nextIssuePart(state);
@@ -352,7 +423,11 @@ async function applyPage(
     )
     .for("no key update");
   const [linked] = await tx
-    .select({ id: externalLinkTable.id })
+    .select({
+      id: externalLinkTable.id,
+      metadata: externalLinkTable.metadata,
+      createdAt: externalLinkTable.createdAt,
+    })
     .from(externalLinkTable)
     .where(
       and(
@@ -363,7 +438,23 @@ async function applyPage(
       ),
     )
     .for("update");
-  if (!task || !linked) {
+  if (linked && current.isNewTask === undefined) {
+    const metadata = parseLinkMetadata<{ createdFrom?: string }>(
+      linked.metadata,
+      {
+        externalLinkId: linked.id,
+        source: "github_import_continuation",
+      },
+    );
+    current.isNewTask =
+      metadata.createdFrom === "github-import" &&
+      linked.createdAt.getTime() >= Date.parse(state.startedAt);
+  }
+  const eligible =
+    task && linked && (await canSyncTask(current.taskId, integrationId, tx));
+  // A newly admitted issue's initial history belongs to the explicit import,
+  // even when its resulting link is paused for outgoing sync.
+  if (!task || !linked || (!eligible && !current.isNewTask)) {
     state.skipped++;
     finishIssue(state);
     return;
@@ -462,6 +553,7 @@ async function importIssue(
   const priority = extractIssuePriority(issue.labels.nodes);
   const status = extractIssueStatus(issue.labels.nodes);
   if (link) {
+    if (!(await canSyncTask(link.taskId, integrationId, tx))) return null;
     const [task] = await tx
       .select()
       .from(taskTable)
@@ -513,6 +605,7 @@ async function importIssue(
       state: issue.state.toLowerCase(),
       createdFrom: "github-import",
       author: issue.author?.login,
+      ...confirmedFieldLabels(issue.labels.nodes),
     }),
   });
   return { id: created.id, result: "imported" };

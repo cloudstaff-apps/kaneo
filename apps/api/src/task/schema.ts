@@ -1,6 +1,7 @@
 import { pagingNumber, z } from "../openapi";
-import { TASK_SHORT_ID_PATTERN } from "../search/task-short-id";
 import { MAX_TASK_POSITION } from "./controllers/next-task-position";
+import { taskRecurrenceSchema } from "./recurrence/schema";
+import { TICKET_ID_PATTERN } from "./ticket-id";
 import { VALID_PRIORITIES } from "./validate-task-fields";
 
 export const taskParam = z.object({ id: z.string() });
@@ -9,10 +10,7 @@ export const ticketIdParam = z.object({
   ticketId: z
     .string()
     .max(128)
-    .refine(
-      (value) => TASK_SHORT_ID_PATTERN.test(value),
-      "Invalid task ticket ID",
-    )
+    .refine((value) => TICKET_ID_PATTERN.test(value), "Invalid task ticket ID")
     .openapi({
       description: "Project key and task number, e.g. KAN-12.",
     }),
@@ -22,12 +20,23 @@ export const ticketIdQuery = z.object({
   workspaceId: z.string().min(1).optional().openapi({
     description: "Select a workspace if the ticket ID exists in more than one.",
   }),
+  workspaceSlug: z.string().min(1).max(128).optional().openapi({
+    description: "Select a workspace by its slug instead of its ID.",
+  }),
   projectId: z.string().min(1).optional().openapi({
     description: "Select a project if the ticket ID exists more than once.",
   }),
 });
 
 export const projectIdParam = z.object({ projectId: z.string() });
+
+export const assignedTasksQuery = z.object({
+  workspaceId: z.string().min(1),
+  countOnly: z.enum(["true", "false"]).optional().openapi({
+    description:
+      "Return only the total, with an empty tasks array, without loading task rows or labels.",
+  }),
+});
 
 const priority = z.enum(VALID_PRIORITIES);
 
@@ -73,6 +82,9 @@ export const createTaskBody = z.object({
   priority,
   status: z.string().openapi({ description: "The target column's slug." }),
   userId: z.string().optional().openapi({ description: "Assignee, if any." }),
+  recurrence: taskRecurrenceSchema
+    .optional()
+    .openapi({ description: "Omit to create a task that does not repeat." }),
   draftAssetIds: z.array(z.string()).max(100).optional(),
   customFields: z
     .array(z.object({ fieldId: z.string(), value: z.string() }))
@@ -94,6 +106,20 @@ export const updateTaskBody = z.object({
   userId: z.string().optional(),
 });
 
+export const patchTaskBody = updateTaskBody
+  .pick({ title: true, status: true, priority: true })
+  .extend({
+    description: z.string().nullable(),
+    startDate: z.string().nullable(),
+    dueDate: z.string().nullable(),
+    userId: z.string().nullable(),
+  })
+  .partial()
+  .refine(
+    (changes) => Object.keys(changes).length > 0,
+    "Provide at least one task field",
+  );
+
 export const moveTaskBody = z.object({
   destinationProjectId: z.string(),
   destinationStatus: z.string().optional().openapi({
@@ -106,11 +132,17 @@ export const importTasksBody = z.object({
     z.object({
       title: z.string(),
       description: z.string().optional(),
-      status: z.string(),
+      status: z.string().openapi({
+        description:
+          "Column slug, current column name, or slugified current name. Unknown values map to planned with a warning; ambiguous names fail the task import.",
+      }),
       priority: z.string().optional(),
       startDate: z.string().nullable().optional(),
       dueDate: z.string().nullable().optional(),
-      userId: z.string().nullable().optional(),
+      userId: z.string().nullable().optional().openapi({
+        description:
+          "Assignable user's ID or email address. Emails match case-insensitively. Null, empty, or omitted leaves the task unassigned.",
+      }),
     }),
   ),
 });
@@ -121,6 +153,11 @@ export const updateAssigneeBody = z.object({
   userId: z.string().nullable().openapi({ description: "Null unassigns." }),
 });
 export const updateDueDateBody = z.object({ dueDate: z.string().optional() });
+export const updateRecurrenceBody = z.object({
+  recurrence: z
+    .union([taskRecurrenceSchema, z.null()])
+    .openapi({ description: "Null stops the task from repeating." }),
+});
 export const updateTitleBody = z.object({ title: z.string() });
 export const updateDescriptionBody = z.object({ description: z.string() });
 
@@ -166,16 +203,25 @@ export const finalizeStagedImageUploadBody = finalizeImageUploadBody.extend({
   surface: z.literal("description"),
 });
 
+const MAX_REORDER_TASKS = 10_000;
+
 export const reorderTasksBody = z.object({
   projectId: z.string(),
   expectedTasks: z
     .array(
       z.object({
         id: z.string(),
-        position: z.number().int().min(0).max(MAX_TASK_POSITION).nullable(),
+        // A snapshot can include positions saved before the write limit existed.
+        position: z
+          .number()
+          .int()
+          .min(-2_147_483_648)
+          .max(2_147_483_647)
+          .nullable(),
         status: z.string(),
       }),
     )
+    .max(MAX_REORDER_TASKS)
     .optional()
     .describe(
       "Previous complete contents of the affected columns; stale snapshots return 409",
@@ -188,5 +234,6 @@ export const reorderTasksBody = z.object({
         status: z.string().optional(),
       }),
     )
-    .min(1),
+    .min(1)
+    .max(MAX_REORDER_TASKS),
 });

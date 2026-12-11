@@ -11,6 +11,10 @@ Open [GitHub App installations](https://github.com/settings/installations) and c
 
 Confirm the owner and repository name in Kaneo. An organization owner may need to approve the installation or permission changes.
 
+## Kaneo asks an administrator to enable GitHub sign-in
+
+Repository verification requires a linked GitHub account, even when the user normally signs in with another provider. Set both `GITHUB_OAUTH_CLIENT_ID` and `GITHUB_OAUTH_CLIENT_SECRET` using the [GitHub OAuth setup](/core/social-providers/github), recreate Kaneo, and then use the account-link action in the GitHub integration settings. The GitHub App ID, private key, and webhook secret alone do not enable account linking.
+
 ## Credentials changed, but Kaneo still fails
 
 Update the instance's [GitHub environment variables](/core/installation/environment-variables#github-integration), then recreate the application container:
@@ -54,7 +58,7 @@ Then check:
 
 1. The app can read pull requests and repository contents.
 2. Push and pull-request events are subscribed and arriving.
-3. **Workflow → Automation Rules** maps the event to the intended column.
+3. **Workflow → Automations** maps the event to the intended column.
 4. The task is eligible for the transition. A completed task only moves for new work: a branch or pull request that is not yet linked to it.
 
 Try one branch push and inspect its webhook delivery before testing another event.

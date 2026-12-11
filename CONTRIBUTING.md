@@ -8,6 +8,7 @@ Thanks for wanting to contribute to Kaneo! Whether you're fixing bugs, adding fe
 - [Getting Started](#getting-started)
 - [Making Your First Contribution](#making-your-first-contribution)
   - [Finding Something to Work On](#finding-something-to-work-on)
+  - [Contribution Eligibility](#contribution-eligibility)
   - [The Process](#the-process)
 - [Development Guidelines](#development-guidelines)
   - [Code Style](#code-style)
@@ -36,22 +37,109 @@ Follow the [local development setup guide](ENVIRONMENT_SETUP.md) for prerequisit
 
 ### Finding Something to Work On
 
-- **Browse [open issues](https://github.com/usekaneo/kaneo/issues)** - look for "good first issue" labels
+- **Browse [issues ready for contribution](https://github.com/usekaneo/kaneo/issues?q=is%3Aissue%20is%3Aopen%20label%3Aready-for-contribution)** - the "good first issue" ones are a nice place to start
 - **Check our [Discord](https://discord.gg/rU4tSyhXXU)** - we often discuss features and bugs there
-- **Found a bug?** Feel free to fix it and open a PR
+- **Found a bug?** Open an issue first and wait for a maintainer to give the go-ahead before sending a PR (unless you're [exempt](#contribution-eligibility))
+- **Have a feature idea?** Submit it at [Kaneo Feedback](https://feedback.kaneo.app). Accepted requests become GitHub issues for implementation.
+
+### Contribution Eligibility
+
+Please talk to us before you start writing code. Find or open an issue and
+agree on the scope with a maintainer. Unless someone has vouched for you, your
+PR needs to link an open issue in this repo with the **`ready-for-contribution`**
+label. Opening an issue yourself isn't approval; a maintainer adds the label
+once the work is agreed.
+
+Link the issue in your PR description with `Fixes #123` or `Closes #123`.
+GitHub only picks those up for PRs against the default branch, so for other
+branches a maintainer can link the issue from the PR's Development sidebar.
+Just mentioning it (`See #123`) isn't enough.
+
+You can skip the issue if you're on the core team, are a repo admin, have the
+**maintain** role, have been vouched for, or are an approved bot. A voucher is
+tied to one GitHub account, can't be handed to someone else, and only skips the
+issue step.
+Everyone still goes through code review, CI, and the [AI policy](AI_POLICY.md).
+Past contributions or org membership don't earn a voucher automatically.
+
+The **Contribution eligibility** check on your PR tells you where you stand.
+If you're ineligible, the automation converts your PR to a draft. Link an
+approved issue or ask a maintainer to vouch for you, then mark the PR ready
+for review once the check passes. A maintainer can also approve your PR by
+marking it ready for review. The check remembers that approval for this PR
+across new commits, as long as the approver still qualifies as a maintainer.
+Eligible drafts stay drafts until someone marks them ready. An API or policy
+error fails the check and leaves the PR's draft status as it was.
+
+The check reruns when you edit the PR description or push commits, when an
+issue gains or loses the label, and when the voucher list changes. It can't
+react to sidebar links or permission changes, so an hourly scheduled run picks
+those up (GitHub sometimes runs these late). Maintainers can also trigger the
+workflow by hand. Dependabot PRs are checked after their CI run finishes,
+because bot-triggered workflows may only get read-only tokens.
+
+Once the check is required, a failing result blocks merging. Anyone can still
+open a PR; ineligible PRs become drafts and are never automatically closed.
+
+#### Managing Vouchers
+
+Vouchers live in
+[`.github/contribution-policy.json`](.github/contribution-policy.json). To vouch
+for someone, add them to `vouchedContributors` in a PR to `main`. To revoke,
+remove them. Review these changes the same way you'd review code.
+
+```json
+{
+  "id": 123456789,
+  "login": "example-contributor",
+  "reason": "Consistently submits focused changes and follows through on review."
+}
+```
+
+Get the numeric ID with `gh api users/USERNAME --jq '{id,login}'`. Only the ID
+matters for eligibility; `login` and `reason` are there so people can tell who
+it is and why. That way a renamed account keeps its voucher, and whoever grabs
+an old username doesn't inherit it.
+
+Bots go in `exemptBots`. Approved automation includes Renovate and Dependabot. The policy matches each bot's GitHub-verified numeric ID and Bot account type, not a reusable login alone.
+
+The `maintainers` list names core team members who can approve individual PRs
+alongside anyone with the repository's Admin or Maintain role.
+
+To turn on enforcement once this workflow is on `main`:
+
+1. Create the `ready-for-contribution` label and only put it on work you've agreed to.
+2. Run the **Contribution eligibility** workflow once so it checks PRs that are already open.
+3. In the branch rules for `develop`, require the **Contribution eligibility**
+   status check with GitHub Actions as the source. Do the same for any other
+   protected branches people contribute to. Don't pick the workflow's
+   `reconcile` job: the script publishes its own check on each PR's head
+   commit, and that's the one to require.
+
+The automation only reads code and policy from `main`, relies on GitHub's own
+issue links, and never runs anything from the PR. Once it lists the open PRs
+and publishes pending checks, a broken policy or an eligibility lookup error
+fails the affected checks. If GitHub cannot list PRs or accept check updates,
+the workflow fails but earlier check results can remain unchanged, including
+successful ones. Maintainers must inspect failed workflow runs and rerun them
+after GitHub recovers before relying on those results. Revoking a voucher,
+removing the label, or closing the issue all trigger a recheck of open PRs.
 
 ### The Process
 
-1. **Create a branch** for your work:
+1. **Create a branch** for your work from `develop`:
+
 ```bash
-git checkout -b fix/whatever-youre-fixing
+git fetch origin develop
+git switch -c fix/whatever-youre-fixing origin/develop
 # or
-git checkout -b feat/cool-new-feature
+git switch -c feat/cool-new-feature origin/develop
 ```
 
 2. **Make your changes** and test them locally (`pnpm test` for unit tests; `pnpm test:integration` for API integration tests with PostgreSQL)
 
 3. **Commit using conventional commits**:
+
 ```bash
 git commit -m "fix: resolve calendar date selection bug"
 git commit -m "feat: add bulk task operations"
@@ -59,11 +147,36 @@ git commit -m "docs: update deployment guide"
 ```
 
 4. **Push and create a PR**:
+
 ```bash
 git push origin your-branch-name
 ```
 
-Then open a pull request on GitHub with a clear description of what you changed and why.
+Then open a pull request targeting `develop` that explains what you changed and
+why. Link the approved issue too, unless you're exempt.
+
+### Releases and production fixes
+
+When the next version is ready, merge `develop` into `main` with a merge commit
+and run **Release** from `main`. After publication, merge `main` back into
+`develop` to carry over the release commit and tag history.
+
+For an urgent production fix, branch from `main` once it is aligned with the
+current release. Merge the fix into `main`, run **Release** with the patch bump,
+and merge `main` back into `develop`.
+
+During the cutover, `main` still has unreleased work. Base fixes for `v2.50.0`
+on `maintenance/2.50` and open patch PRs against that branch. When a fix lands,
+preview the patch using the **Release** workflow on `maintenance/2.50` with
+`dry_run` enabled. Run the same workflow with the patch bump and `dry_run`
+disabled when the patch is ready to publish. Cherry-pick urgent fixes into
+`develop` if they are needed there before the maintenance branch is retired.
+
+Before promoting `develop` to `main` for the first time, make a branch from
+`maintenance/2.50` and revert its `ci: enable 2.50 maintenance releases` commit.
+Merge that branch into `develop` with a merge commit to preserve any published
+patch tags and carry the fixes forward. Resolve any version and changelog
+conflicts before promotion.
 
 ## Development Guidelines
 
@@ -125,21 +238,25 @@ Kaneo uses [i18next](https://www.i18next.com/) with [react-i18next](https://reac
 
 #### i18n commands
 
+Review translations by hand for completeness. The `i18n:check` command checks catalog structure, including key sets and plural forms. English placeholder text can pass this check.
+
 The root `package.json` includes scripts to keep locale files in sync:
 
 | Command | Description |
 | ------- | ----------- |
 | `pnpm i18n:check [locale]` | Compares `en-US.json` with the other locale files and reports missing or extra keys. You can filter by locale, for example `pnpm i18n:check de-DE`. |
 | `pnpm i18n:check:fix [locale]` | Adds missing keys to other locale files using the English source text from `en-US.json`. |
-| `pnpm i18n:report` | Scans `.ts` and `.tsx` files in the React app and reports missing keys, unused locale keys, and dynamic translation calls that static analysis cannot verify. |
-| `pnpm i18n:report:fix` | Removes unused keys from `en-US.json` and the other locale files. |
+| `pnpm i18n:report` | Scans `.ts` and `.tsx` files in `apps/web/src` for missing keys, dynamic translation calls, and catalog keys with no detected web reference. It also lists translations that match the English source text. |
+| `pnpm i18n:report:fix` | Automatic pruning is disabled. The command prints an error, exits with status 1, and leaves all locale files intact. |
 | `pnpm i18n:schema` | Generates [`i18n/schema.json`](./i18n/schema.json) from `en-US.json` for editor and tooling validation. |
+
+The read-only report exits with status 1 for missing keys or dynamic calls. Keys with no detected web reference and translations that match English are advisory and allow status 0. Review possible uses in mobile, the site, invitation emails, and code that builds keys at runtime before deleting shared catalog entries.
 
 #### Adding a new locale
 
 1. Create a new file in [`i18n/`](./i18n) using a locale code filename such as `fr-FR.json`.
 2. Copy [`i18n/en-US.json`](./i18n/en-US.json) and translate the values.
-3. Register the locale in [`i18n/resources.ts`](./i18n/resources.ts) by updating `supportedLocales` and `resources`.
+3. Register the locale in [`i18n/resources.ts`](./i18n/resources.ts) by updating `supportedLocales` and `resources`, and add it at the same position to `SUPPORTED_LOCALES` in [`apps/api/src/utils/supported-locales.ts`](./apps/api/src/utils/supported-locales.ts) (a unit test checks that both lists match).
 4. If the locale should be selectable in the UI, add it to the language picker in [`apps/web/src/routes/_layout/_authenticated/dashboard/settings/account/preferences.tsx`](./apps/web/src/routes/_layout/_authenticated/dashboard/settings/account/preferences.tsx).
 5. Run `pnpm i18n:check`, `pnpm i18n:report`, and `pnpm i18n:schema` before opening your PR.
 
@@ -173,7 +290,7 @@ t("projects:greeting", { name: userName });
 #### Contribution notes
 
 - If you change UI copy, update the locale files in the same PR
-- If you remove or rename translation keys, run `pnpm i18n:report:fix` to keep locale files clean
+- If you remove or rename translation keys, verify usage across consumers and update the locale files by hand
 - If a locale is not fully translated yet, leaving the English source text as a placeholder is fine
 
 ### Project Structure
@@ -202,12 +319,13 @@ Please read and follow our [AI Contribution Policy](AI_POLICY.md), which adopts 
 ## Need Help?
 
 - **Discord**: Join our [Discord server](https://discord.gg/rU4tSyhXXU) for real-time help
-- **Issues**: Open a [GitHub issue](https://github.com/usekaneo/kaneo/issues) for bugs or feature requests
+- **Bugs**: Open a [GitHub issue](https://github.com/usekaneo/kaneo/issues)
+- **Feature requests**: Submit and vote on ideas at [Kaneo Feedback](https://feedback.kaneo.app)
 - **Discussions**: Use GitHub Discussions for questions about contributing
 
 ## Types of Contributions We Love
 
-- **Bug fixes** - Found something broken? Fix it!
+- **Bug fixes** - Found something broken? Open an issue so we can agree on the fix
 - **New features** - Have an idea? Let's discuss it first
 - **Documentation** - Help others understand how to use Kaneo
 - **Performance improvements** - Make things faster

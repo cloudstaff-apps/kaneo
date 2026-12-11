@@ -4,6 +4,8 @@ import type { TelegramIntegration } from "./get-telegram-integration";
 
 export type UpdateTelegramIntegrationRequest = {
   botToken?: string;
+  serverUrl?: string | null;
+  expectedServerUrl?: string | null;
   chatId?: string;
   threadId?: number | null;
   chatLabel?: string | null;
@@ -35,7 +37,7 @@ async function updateTelegramIntegration(
   );
 
   if (!response.ok) {
-    throw new HttpError(response.status, await response.text());
+    throw await HttpError.fromResponse(response);
   }
 
   return (await response.json()) as TelegramIntegration;

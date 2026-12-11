@@ -1,6 +1,12 @@
 import { createId } from "@paralleldrive/cuid2";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
+import {
+  isChoiceType,
+  omitHiddenChoices,
+  readHiddenOptions,
+  readOptions,
+} from "../../custom-field/choice-options";
 import db from "../../database";
 import {
   assetTable,
@@ -13,10 +19,19 @@ import {
   taskTable,
   userTable,
 } from "../../database/schema";
+import createActivities from "../../activity/controllers/create-activities";
 import { publishEvent } from "../../events";
+import { projectAccessCondition } from "../../project-access/project-access-condition";
 import { contentReferencesAsset } from "../../storage/cleanup-assets";
 import { copyTaskAssetObject, deleteS3Object } from "../../storage/s3";
-import { assertAssignableUser } from "../../utils/assert-assignable-user";
+import { filterUsersWithProjectAccess } from "../../project-access/filter-users-with-project-access";
+import {
+  filterAssignableUsers,
+  NOT_ASSIGNABLE,
+} from "../../utils/assert-assignable-user";
+import { nextOccurrenceDates } from "../recurrence/next-occurrence-date";
+import { OccurrenceProjectChangedError } from "../recurrence/occurrence-project-changed-error";
+import { taskIsCompleted } from "../task-is-completed";
 import {
   assertRequiredCustomFields,
   assertValidTaskStatus,
@@ -116,17 +131,43 @@ async function duplicateDescriptionAssets({
   return { assets, description: duplicatedDescription };
 }
 
+type DuplicateTaskOptions = {
+  taskId: string;
+  currentUserId: string;
+  canUpdateTasks: boolean;
+  title?: string;
+};
+
+// The next occurrence of a recurring task: a copy in a new status that takes
+// over the completed task's recurrence rule, with its dates moved one step on.
+type Occurrence = {
+  projectId: string;
+  status: string;
+  completedAt: Date;
+};
+
+// Rolls back an occurrence whose rule another transaction already moved.
+class RuleAlreadyMovedError extends Error {}
+
+type DuplicatedTask = typeof taskTable.$inferSelect & {
+  assigneeName: string | undefined;
+};
+
+function duplicateTask(options: DuplicateTaskOptions): Promise<DuplicatedTask>;
+// Resolves to null when the source no longer holds a rule to hand over: it was
+// reopened, or a concurrent completion already created the next occurrence.
+function duplicateTask(
+  options: DuplicateTaskOptions & { occurrence: Occurrence },
+): Promise<DuplicatedTask | null>;
 async function duplicateTask({
   taskId,
   currentUserId,
   canUpdateTasks,
   title,
-}: {
-  taskId: string;
-  currentUserId: string;
-  canUpdateTasks: boolean;
-  title?: string;
-}) {
+  occurrence,
+}: DuplicateTaskOptions & {
+  occurrence?: Occurrence;
+}): Promise<DuplicatedTask | null> {
   const sourceTask = await db.query.taskTable.findFirst({
     where: eq(taskTable.id, taskId),
   });
@@ -135,6 +176,10 @@ async function duplicateTask({
     throw new HTTPException(404, {
       message: "Task not found",
     });
+  }
+
+  if (occurrence && sourceTask.projectId !== occurrence.projectId) {
+    throw new OccurrenceProjectChangedError();
   }
 
   const [project] = await db
@@ -149,13 +194,31 @@ async function duplicateTask({
     });
   }
 
-  await assertValidTaskStatus(sourceTask.status, sourceTask.projectId);
-  if (sourceTask.userId)
-    await assertAssignableUser(sourceTask.userId, project.workspaceId);
+  const status = occurrence?.status ?? sourceTask.status;
+  await assertValidTaskStatus(status, sourceTask.projectId);
+  // A manual copy reports a departed assignee; an occurrence goes unassigned
+  // so the series keeps going.
+  let userId = sourceTask.userId;
+  if (userId) {
+    const members = await filterAssignableUsers([userId], project.workspaceId);
+    if (!members.has(userId)) {
+      if (!occurrence) {
+        throw new HTTPException(403, { message: NOT_ASSIGNABLE });
+      }
+      userId = null;
+    }
+  }
+  if (userId) {
+    const permitted = await filterUsersWithProjectAccess(
+      [userId],
+      sourceTask.projectId,
+    );
+    if (!permitted.has(userId)) userId = null;
+  }
   const column = await db.query.columnTable.findFirst({
     where: and(
       eq(columnTable.projectId, sourceTask.projectId),
-      eq(columnTable.slug, sourceTask.status),
+      eq(columnTable.slug, status),
     ),
   });
 
@@ -179,12 +242,27 @@ async function duplicateTask({
         eq(customFieldDefinitionTable.projectId, sourceTask.projectId),
       ),
     );
-  const customFields = sourceCustomFields.map(({ fieldId, value }) => ({
-    fieldId,
-    value: value ?? "",
-  }));
-  // Older tasks may predate a required field. Apply its current default or fail
-  // validation, just as creation does, before copying anything in storage.
+  const definitionsById = new Map(
+    fieldDefinitions.map((definition) => [definition.id, definition]),
+  );
+  const customFields = sourceCustomFields.map(({ fieldId, value }) => {
+    const definition = definitionsById.get(fieldId);
+    const existing = value ?? "";
+    if (!definition || !isChoiceType(definition.type)) {
+      return { fieldId, value: existing };
+    }
+    const hidden = readHiddenOptions(
+      definition.hiddenOptions,
+      readOptions(definition.options),
+    );
+    return {
+      fieldId,
+      value: omitHiddenChoices(existing, definition.type, hidden),
+    };
+  });
+  // Older tasks may predate a required field. Apply its current default, then
+  // fail validation as creation does before copying anything in storage. An
+  // occurrence leaves the field empty instead, so the series keeps going.
   for (const definition of fieldDefinitions) {
     if (!definition.required || !definition.defaultValue?.trim()) continue;
     const existing = customFields.find(
@@ -198,7 +276,8 @@ async function duplicateTask({
     else if (!existing.value.trim())
       existing.value = definition.defaultValue.trim();
   }
-  await assertRequiredCustomFields(sourceTask.projectId, customFields);
+  if (!occurrence)
+    await assertRequiredCustomFields(sourceTask.projectId, customFields);
 
   const sourceLabels = await db
     .select({
@@ -230,6 +309,12 @@ async function duplicateTask({
         eq(taskRelationTable.targetTaskId, sourceTask.id),
         eq(projectTable.workspaceId, project.workspaceId),
         eq(taskRelationTable.relationType, "subtask"),
+        // An occurrence continues its series with the links it already had,
+        // whoever completed it; only a manual copy is limited to what the
+        // user can see.
+        occurrence
+          ? undefined
+          : projectAccessCondition(currentUserId, taskTable.projectId),
       ),
     );
 
@@ -256,11 +341,59 @@ async function duplicateTask({
 
   try {
     duplicated = await db.transaction(async (tx) => {
+      // Locks the project row before the task row, the same order task updates
+      // use.
       const taskNumber = await claimTaskNumber(sourceTask.projectId, tx);
+
+      // Moving the rule off the completed task is the claim. The row lock makes
+      // a concurrent claim wait and then see no rule, so each completion
+      // creates one next task. Dates come from the same locked row, so an edit
+      // to the rule or due date cannot pair one with the other's old value.
+      let recurrence: (typeof taskTable.$inferSelect)["recurrence"] = null;
+      let dates = {
+        startDate: sourceTask.startDate,
+        dueDate: sourceTask.dueDate,
+      };
+      if (occurrence) {
+        const [claimed] = await tx
+          .select({
+            projectId: taskTable.projectId,
+            startDate: taskTable.startDate,
+            dueDate: taskTable.dueDate,
+            recurrence: taskTable.recurrence,
+          })
+          .from(taskTable)
+          .where(
+            and(
+              eq(taskTable.id, sourceTask.id),
+              isNotNull(taskTable.recurrence),
+              taskIsCompleted,
+            ),
+          )
+          .for("update");
+        if (!claimed?.recurrence) throw new RuleAlreadyMovedError();
+        // Attachment copies and workflow selection happened before this lock.
+        // A project move invalidates all of that work, so roll it back and
+        // reload the task in its current project before claiming its rule.
+        if (claimed.projectId !== occurrence.projectId) {
+          throw new OccurrenceProjectChangedError();
+        }
+        recurrence = claimed.recurrence;
+        dates = nextOccurrenceDates(
+          claimed,
+          claimed.recurrence,
+          occurrence.completedAt,
+        );
+        await tx
+          .update(taskTable)
+          .set({ recurrence: null })
+          .where(eq(taskTable.id, sourceTask.id));
+      }
+
       const nextPosition = await nextTaskPosition(
         tx,
         sourceTask.projectId,
-        sourceTask.status,
+        status,
         column?.id ?? null,
       );
 
@@ -269,12 +402,12 @@ async function duplicateTask({
         .values({
           id: duplicatedTaskId,
           projectId: sourceTask.projectId,
-          userId: sourceTask.userId,
+          userId,
           title: title?.trim() || sourceTask.title,
-          status: sourceTask.status,
+          status,
           columnId: column?.id ?? null,
-          startDate: sourceTask.startDate,
-          dueDate: sourceTask.dueDate,
+          ...dates,
+          recurrence,
           description,
           priority: sourceTask.priority,
           number: taskNumber,
@@ -323,10 +456,26 @@ async function duplicateTask({
               .returning()
           : [];
 
+      if (currentUserId) {
+        await createActivities(
+          [
+            {
+              taskId: task.id,
+              type: "created",
+              userId: currentUserId,
+              content: null,
+              eventData: {},
+            },
+          ],
+          tx,
+        );
+      }
+
       return { task, relations };
     });
   } catch (error) {
     await discardCopiedObjects(assets.map((asset) => asset.objectKey));
+    if (error instanceof RuleAlreadyMovedError) return null;
     throw error;
   }
 
@@ -340,6 +489,7 @@ async function duplicateTask({
     : [];
 
   await publishEvent("task.created", {
+    workspaceId: project.workspaceId,
     ...duplicatedTask,
     taskId: duplicatedTask.id,
     userId: duplicatedTask.userId ?? "",

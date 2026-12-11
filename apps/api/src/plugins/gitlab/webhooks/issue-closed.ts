@@ -1,4 +1,5 @@
 import { withIntegrationLink } from "../../github/services/with-integration-link";
+import { isStateSyncPaused } from "../../sync/state-sync-paused";
 import { linkedTaskScope } from "../../github/services/integration-task-scope";
 import { and, eq } from "drizzle-orm";
 import db from "../../../database";
@@ -75,6 +76,8 @@ export async function handleGitlabIssueClosed(
           return;
         }
 
+        if (isStateSyncPaused(task.status)) return;
+
         let existingMetadata: Record<string, unknown> = {};
         if (externalLink.metadata) {
           try {
@@ -113,28 +116,35 @@ export async function handleGitlabIssueClosed(
         const targetStatus = await resolveTargetStatus(
           task.projectId,
           "issue_closed",
-          "done",
+          null,
           db,
         );
 
-        const statusResult = await updateTaskStatus(task.id, targetStatus, db);
-        if (
-          statusResult.applied &&
-          statusResult.before.status !== statusResult.after.status
-        ) {
-          afterCommit(() =>
-            publishEvent("task.status_changed", {
-              sourceIntegrationId: integration.id,
-              taskId: statusResult.after.id,
-              projectId: statusResult.after.projectId,
-              userId: null,
-              oldStatus: statusResult.before.status,
-              newStatus: statusResult.after.status,
-              title: statusResult.after.title,
-              assigneeId: statusResult.after.userId,
-              type: "status_changed",
-            }),
+        if (targetStatus) {
+          const statusResult = await updateTaskStatus(
+            task.id,
+            targetStatus,
+            db,
           );
+          if (
+            statusResult.applied &&
+            statusResult.before.status !== statusResult.after.status
+          ) {
+            afterCommit(() =>
+              publishEvent("task.status_changed", {
+                workspaceId: integration.project?.workspaceId,
+                sourceIntegrationId: integration.id,
+                taskId: statusResult.after.id,
+                projectId: statusResult.after.projectId,
+                userId: null,
+                oldStatus: statusResult.before.status,
+                newStatus: statusResult.after.status,
+                title: statusResult.after.title,
+                assigneeId: statusResult.after.userId,
+                type: "status_changed",
+              }),
+            );
+          }
         }
 
         await updateExternalLink(

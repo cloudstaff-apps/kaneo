@@ -1,4 +1,6 @@
+import { providerRateLimitHeaders } from "../../sync/provider-rate-limit-headers";
 import * as Sentry from "@sentry/node";
+import { destinationFetch } from "../../../import/destination-fetch";
 import { assertPublicDestination } from "../../../utils/assert-public-destination";
 import type { GiteaConfig } from "../config";
 import { normalizeGiteaBaseUrl } from "../config";
@@ -11,6 +13,7 @@ export type GiteaLabel = {
 
 export type GiteaIssue = {
   updated_at?: string;
+  content_version?: number;
   id: number;
   number: number;
   title: string;
@@ -55,6 +58,7 @@ export class GiteaApiError extends Error {
     public status: number,
     public kind: GiteaApiErrorKind,
     public body?: string,
+    public response?: { headers: Record<string, string> },
   ) {
     super(message);
     this.name = "GiteaApiError";
@@ -103,7 +107,7 @@ export async function giteaFetch<T>(
       level: "info",
       data: { integration: "gitea" },
     });
-    const res = await fetch(url, {
+    const res = await destinationFetch(url, {
       ...init,
       signal: controller.signal,
       // Following redirects would let a public host bounce the request to an
@@ -116,6 +120,7 @@ export async function giteaFetch<T>(
     });
 
     if (res.status >= 300 && res.status < 400) {
+      void res.body?.cancel().catch(() => {});
       throw new GiteaApiError(
         `Gitea request was redirected (HTTP ${res.status})`,
         res.status,
@@ -132,6 +137,7 @@ export async function giteaFetch<T>(
         res.status,
         "HTTP_ERROR",
         text,
+        { headers: providerRateLimitHeaders(res.headers) },
       );
     }
 

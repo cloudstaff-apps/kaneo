@@ -16,6 +16,8 @@ import {
   safeOutboundError,
   sendOutboundRequest,
 } from "../utils/outbound-request";
+import { getLocalizedDeliveryContent } from "./delivery-copy";
+import { resolveEmailTask } from "./resolve-email-task";
 import { decryptSecret } from "./secrets";
 
 type ResolvedNotificationContext = {
@@ -33,9 +35,12 @@ type DeliveryContent = {
   body: string;
 };
 
+function getClientUrl() {
+  return process.env.KANEO_CLIENT_URL || "http://localhost:5173";
+}
+
 function buildTaskUrl(workspaceId: string, projectId: string, taskId: string) {
-  const clientUrl = process.env.KANEO_CLIENT_URL || "http://localhost:5173";
-  return `${clientUrl}/dashboard/workspace/${workspaceId}/project/${projectId}/task/${taskId}`;
+  return `${getClientUrl()}/dashboard/workspace/${workspaceId}/project/${projectId}/task/${taskId}`;
 }
 
 function getStringValue(
@@ -67,17 +72,29 @@ function formatLeadTime(minutes: number | null) {
   return `in ${minutes} minutes`;
 }
 
-function buildDeliveryContent(notification: {
-  type: string;
-  content: string | null;
-  title: string | null;
-  eventData: Record<string, unknown> | null;
-}): DeliveryContent {
+function buildDeliveryContent(
+  notification: {
+    type: string;
+    content: string | null;
+    title: string | null;
+    eventData: Record<string, unknown> | null;
+  },
+  locale: string | null,
+): DeliveryContent {
   if (notification.title && notification.content) {
     return {
       title: notification.title,
       body: notification.content,
     };
+  }
+
+  if (notification.eventData) {
+    const localized = getLocalizedDeliveryContent(
+      notification.type,
+      notification.eventData,
+      locale,
+    );
+    if (localized) return localized;
   }
 
   switch (notification.type) {
@@ -275,7 +292,10 @@ async function sendNtfyNotification(input: {
       headers: {
         ...(input.token ? { Authorization: `Bearer ${input.token}` } : {}),
         ...(input.clickUrl ? { Click: input.clickUrl } : {}),
-        Title: input.title,
+        // fetch rejects header values outside Latin-1, so send non-ASCII titles RFC 2047 encoded; ntfy decodes them.
+        Title: /^[\x20-\x7e]*$/.test(input.title)
+          ? input.title
+          : `=?UTF-8?B?${Buffer.from(input.title).toString("base64")}?=`,
       },
       body: input.body,
     },
@@ -428,15 +448,18 @@ export async function deliverNotification(
     return;
   }
 
-  const content = buildDeliveryContent({
-    type: notification.type,
-    title: notification.title ?? null,
-    content: notification.content ?? null,
-    eventData:
-      notification.eventData && typeof notification.eventData === "object"
-        ? (notification.eventData as Record<string, unknown>)
-        : null,
-  });
+  const content = buildDeliveryContent(
+    {
+      type: notification.type,
+      title: notification.title ?? null,
+      content: notification.content ?? null,
+      eventData:
+        notification.eventData && typeof notification.eventData === "object"
+          ? (notification.eventData as Record<string, unknown>)
+          : null,
+    },
+    user.locale ?? null,
+  );
 
   const webhookPayload = {
     notification: {
@@ -476,14 +499,24 @@ export async function deliverNotification(
   const deliveries: Array<Promise<void>> = [];
 
   if (decryptedPreference.emailEnabled && rule.emailEnabled && user.email) {
+    const recipient = user.email;
     deliveries.push(
-      sendNotificationEmail(user.email, content.title, {
-        title: content.title,
-        message: content.body,
-        actionUrl: context.taskUrl,
-        actionLabel: context.taskUrl ? "Open in Kaneo" : undefined,
-        locale: user.locale ?? null,
-      }).then(() => undefined),
+      (async () => {
+        const task = context.taskId
+          ? await resolveEmailTask(context.taskId)
+          : undefined;
+        await sendNotificationEmail(recipient, content.title, {
+          title: content.title,
+          message: content.body,
+          actionUrl: context.taskUrl,
+          locale: user.locale ?? null,
+          breadcrumb: context.projectName
+            ? `${context.workspaceName} / ${context.projectName}`
+            : context.workspaceName,
+          task,
+          settingsUrl: `${getClientUrl()}/dashboard/settings/account/notifications`,
+        });
+      })(),
     );
   }
 

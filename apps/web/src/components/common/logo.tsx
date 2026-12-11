@@ -1,5 +1,4 @@
 import { Link } from "@tanstack/react-router";
-import useProjectStore from "@/store/project";
 
 type LogoProps = {
   className?: string;
@@ -11,16 +10,8 @@ export function Logo({
   className = "",
   imgClassName = "h-6 w-auto",
 }: LogoProps) {
-  const { setProject } = useProjectStore();
-
   return (
-    <Link
-      onClick={() => {
-        setProject(undefined);
-      }}
-      to="/dashboard"
-      className={`w-auto ${className}`}
-    >
+    <Link to="/dashboard" className={`w-auto ${className}`}>
       <img
         src="/logo-dark.svg"
         alt="Cloudstaff Plan"

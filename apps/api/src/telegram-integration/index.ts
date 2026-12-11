@@ -19,10 +19,9 @@ import {
 import { requireWorkspacePermission } from "../utils/require-workspace-permission";
 import { workspaceAccess } from "../utils/workspace-access-middleware";
 import {
-  buildNextTelegramConfigFromPatch,
+  assertTelegramServerChange,
   getTelegramIntegration,
-  parseTelegramIntegrationConfig,
-  toResponse,
+  updateTelegramIntegration,
 } from "./controllers/telegram-controller";
 import { telegramIntegrationSchema } from "./response";
 import { createTelegramBody, updateTelegramBody } from "./schema";
@@ -58,17 +57,20 @@ const getTelegramIntegrationRoute = createRoute({
   summary: "Get Telegram integration",
   description:
     "Get the Telegram integration for a project, or null when none is configured.",
-  middleware: [workspaceAccess.fromProject("projectId")] as const,
+  middleware: [
+    workspaceAccess.fromProject("projectId"),
+    requireWorkspacePermission({ project: ["read"] }),
+  ] as const,
   request: { params: projectIdParam },
   responses: {
     200: jsonResponse(
       "Telegram integration details, or null",
       telegramIntegrationSchema.nullable(),
     ),
-    400: errorResponse(
-      "Unknown project, or its workspace could not be determined",
+    403: errorResponse(
+      "No access to the project, or missing project:read permission",
     ),
-    403: errorResponse("No access to the project's workspace"),
+    404: errorResponse("Project not found"),
   },
 });
 
@@ -79,7 +81,7 @@ const createTelegramIntegrationRoute = createRoute({
   tags: ["Telegram"],
   summary: "Create Telegram integration",
   description:
-    "Create or replace the Telegram integration for a project. The bot token and chat are checked for shape only, not against Telegram.",
+    "Create or replace the Telegram integration for a project. The bot token and chat are checked for shape only, not against Telegram. A custom serverUrl must use https unless private destinations are allowed.",
   middleware: manageAccess,
   request: {
     params: projectIdParam,
@@ -93,10 +95,11 @@ const createTelegramIntegrationRoute = createRoute({
       "The stored integration",
       telegramIntegrationSchema.nullable(),
     ),
-    400: errorResponse("The bot token or chat failed validation"),
+    400: errorResponse("The bot token, chat, or server URL failed validation"),
     403: errorResponse(
-      "No workspace access, or missing workspace:manage_settings",
+      "No access to the project, or missing workspace:manage_settings",
     ),
+    404: errorResponse("Project not found"),
   },
 });
 
@@ -121,11 +124,14 @@ const updateTelegramIntegrationRoute = createRoute({
       "The updated integration",
       telegramIntegrationSchema.nullable(),
     ),
-    400: errorResponse("The resulting config failed validation"),
-    403: errorResponse(
-      "No workspace access, or missing workspace:manage_settings",
+    400: errorResponse(
+      "The resulting config failed validation, or serverUrl changed without a bot token",
     ),
-    404: errorResponse("Telegram integration not found"),
+    403: errorResponse(
+      "No access to the project, or missing workspace:manage_settings",
+    ),
+    404: errorResponse("Project or Telegram integration not found"),
+    409: errorResponse("The current server URL differs from expectedServerUrl"),
   },
 });
 
@@ -140,13 +146,10 @@ const deleteTelegramIntegrationRoute = createRoute({
   request: { params: projectIdParam },
   responses: {
     200: jsonResponse("The integration was removed", deletedSchema),
-    400: errorResponse(
-      "Unknown project, or its workspace could not be determined",
-    ),
     403: errorResponse(
-      "No workspace access, or missing workspace:manage_settings",
+      "No access to the project, or missing workspace:manage_settings",
     ),
-    404: errorResponse("Telegram integration not found"),
+    404: errorResponse("Project or Telegram integration not found"),
   },
 });
 
@@ -162,6 +165,7 @@ const telegramIntegration = apiRouter<BaseVariables & { workspaceId: string }>()
 
     const config = normalizeTelegramConfig({
       botToken: body.botToken,
+      serverUrl: body.serverUrl,
       chatId: body.chatId,
       threadId: body.threadId,
       chatLabel: body.chatLabel,
@@ -174,6 +178,7 @@ const telegramIntegration = apiRouter<BaseVariables & { workspaceId: string }>()
         message: validation.errors?.join(", ") ?? "Invalid config",
       });
     }
+    assertTelegramServerChange(config, null, true);
 
     const priorIntegration = await db.query.integrationTable.findFirst({
       where: and(
@@ -224,55 +229,13 @@ const telegramIntegration = apiRouter<BaseVariables & { workspaceId: string }>()
     const { projectId } = c.req.valid("param");
     const body = c.req.valid("json");
 
-    const existing = await db.query.integrationTable.findFirst({
-      where: and(
-        eq(integrationTable.projectId, projectId),
-        eq(integrationTable.type, "telegram"),
-      ),
-    });
-
-    if (!existing) {
-      throw new HTTPException(404, {
-        message: "Telegram integration not found",
-      });
-    }
-
-    const currentConfig = parseTelegramIntegrationConfig(existing);
-    const nextConfig = normalizeTelegramConfig(
-      buildNextTelegramConfigFromPatch(body, currentConfig),
+    const { integration, changed } = await updateTelegramIntegration(
+      projectId,
+      body,
     );
 
-    const resolvedIsActive =
-      body.isActive !== undefined ? body.isActive : (existing.isActive ?? true);
-
-    if (
-      JSON.stringify(currentConfig) === JSON.stringify(nextConfig) &&
-      resolvedIsActive === (existing.isActive ?? true)
-    ) {
-      return c.json(toResponse(existing), 200);
-    }
-
-    const validation = validateTelegramConfig(nextConfig);
-    if (!validation.valid) {
-      throw new HTTPException(400, {
-        message: validation.errors?.join(", ") ?? "Invalid config",
-      });
-    }
-
-    await db
-      .update(integrationTable)
-      .set({
-        config: JSON.stringify(nextConfig),
-        isActive: resolvedIsActive,
-        updatedAt: new Date(),
-      })
-      .where(eq(integrationTable.id, existing.id));
-
-    const integration = await getTelegramIntegration(projectId);
-    if (!integration) {
-      throw new HTTPException(500, {
-        message: "Failed to load Telegram integration after update",
-      });
+    if (!changed) {
+      return c.json(integration, 200);
     }
 
     const apiKey = c.get("apiKey");

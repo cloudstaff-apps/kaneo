@@ -23,7 +23,7 @@
 	},
 	"fonts": {
 		"family": "Geist Variable",
-		"source": "/fonts/geist.woff2",
+		"source": "https://kaneo.app/docs/fonts/geist.woff2",
 		"format": "woff2"
 	},
 	"favicon": "/favicon.svg",
@@ -35,6 +35,14 @@
 		{
 			"source": "/core/guide/migrating-from-v1",
 			"destination": "/core/installation/environment-variables"
+		},
+		{
+			"source": "/core/integrations/cli",
+			"destination": "/cli"
+		},
+		{
+			"source": "/core/integrations/cli-commands",
+			"destination": "/cli/reference"
 		}
 	],
 	"navigation": {
@@ -67,7 +75,20 @@
 							"core/functional/collaborate-with-team",
 							"core/functional/account-notifications",
 							"core/functional/personalize-your-workspace",
-							"core/functional/manage-your-account"
+							"core/functional/manage-your-account",
+							"core/functional/mobile-app"
+						]
+					},
+					{
+						"group": "Import from other tools",
+						"pages": [
+							"core/migrations/index",
+							"core/migrations/from-linear",
+							"core/migrations/from-jira",
+							"core/migrations/from-trello",
+							"core/migrations/from-plane",
+							"core/migrations/from-planka",
+							"core/migrations/from-kaneo"
 						]
 					}
 				]
@@ -105,17 +126,22 @@
 						]
 					},
 					{
+						"group": "Plugins",
+						"pages": ["core/plugins/index"]
+					},
+					{
 						"group": "Keep it running",
 						"pages": [
+							"core/operations/administration",
 							"core/operations/backups",
 							"core/operations/upgrades",
+							"core/operations/postgresql-18",
 							"core/operations/troubleshooting"
 						]
 					},
 					{
-						"group": "Move to Kaneo",
+						"group": "Migrate a deployment",
 						"pages": [
-							"core/migrations/from-planka",
 							"core/installation/migration",
 							"core/installation/drim-migration"
 						]
@@ -136,7 +162,8 @@
 							"core/integrations/github/configuration",
 							"core/integrations/github/troubleshooting",
 							"core/integrations/gitea/setup",
-							"core/integrations/gitlab/setup"
+							"core/integrations/gitlab/setup",
+							"core/integrations/tangled/setup"
 						]
 					},
 					{
@@ -171,8 +198,24 @@
 						"pages": [
 							"api-reference/introduction",
 							"api-reference/authentication",
+							"api-reference/errors",
 							"core/integrations/mcp-stateless"
 						]
+					},
+					{
+						"group": "Command line",
+						"pages": [
+							"cli/index",
+							"cli/install",
+							"cli/sign-in",
+							"cli/configuration",
+							"cli/scripting",
+							"cli/reference"
+						]
+					},
+					{
+						"group": "Plugins",
+						"pages": ["core/plugins/writing-plugins", "core/plugins/reference"]
 					},
 					{
 						"group": "Endpoint reference",

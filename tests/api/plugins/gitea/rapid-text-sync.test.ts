@@ -216,9 +216,9 @@ vi.mock(
 vi.mock("../../../../apps/api/src/plugins/gitea/utils/resolve-column", () => ({
   resolveTargetStatus: async (
     _project: string,
-    _event: string,
-    fallback: string,
-  ) => fallback,
+    event: string,
+    fallback: string | null,
+  ) => fallback ?? (event === "issue_closed" ? "done" : "to-do"),
 }));
 it("ignores an older close echo after a newer outbound reopen", async () => {
   const { handleGiteaIssueClosed } =
@@ -428,3 +428,12 @@ it("applies a close following an inbound reopen within the same provider timesta
   expect(m.status).toHaveBeenCalledTimes(2);
   expect(JSON.parse(m.metadata).state).toBe("closed");
 });
+
+vi.mock("../../../../apps/api/src/plugins/sync/dispatch-issue-write", () => ({
+  createIssueWrite: () => (send: () => Promise<unknown>) => send(),
+  dispatchIssueWrite: async (
+    _link: unknown,
+    _config: unknown,
+    send: () => Promise<unknown>,
+  ) => ({ value: await send() }),
+}));

@@ -6,6 +6,7 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import { defineConfig, lazyPlugins } from "vite-plus";
 import packageJson from "../../package.json";
+import { pluginRuntime } from "./vite-plugins/plugin-runtime";
 
 const sentryAuthToken = process.env.SENTRY_AUTH_TOKEN;
 const sentryOrg = process.env.SENTRY_ORG;
@@ -28,14 +29,9 @@ export default defineConfig({
         dependsOn: [
           { task: "build", from: ["dependencies", "devDependencies"] },
         ],
-        cache: {
-          input: [
-            { auto: true },
-            ".env*",
-            { pattern: ".env*", base: "workspace" },
-          ],
-          output: [],
-        },
+        // Typechecks read sources across the workspace and `auto` can't trace
+        // tsc 7, so a cached result can be stale; always run them (like cli).
+        cache: false,
       },
       "test:run": {
         command: "vp test run --config vitest.config.ts",
@@ -59,6 +55,7 @@ export default defineConfig({
     tailwindcss(),
     react(),
     babel({ presets: [reactCompilerPreset()] }),
+    pluginRuntime(),
     // Hidden when Sentry env vars are absent so local dev does not depend on it.
     ...(uploadSourceMaps
       ? [

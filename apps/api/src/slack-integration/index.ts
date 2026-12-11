@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import db from "../database";
 import { integrationTable } from "../database/schema";
+import { maskWebhookUrl } from "../integrations/mask-webhook-url";
 import { deletedSchema, projectIdParam } from "../integrations/schema";
 import {
   apiRouter,
@@ -20,19 +21,6 @@ import { requireWorkspacePermission } from "../utils/require-workspace-permissio
 import { workspaceAccess } from "../utils/workspace-access-middleware";
 import { slackIntegrationSchema } from "./response";
 import { createSlackBody, updateSlackBody } from "./schema";
-
-function maskWebhookUrl(value: string): string {
-  try {
-    const url = new URL(value);
-    const parts = url.pathname.split("/").filter(Boolean);
-    const last = parts[parts.length - 1] ?? "";
-    const maskedLast =
-      last.length > 8 ? `${last.slice(0, 4)}…${last.slice(-4)}` : "••••";
-    return `${url.origin}/${parts.slice(0, -1).join("/")}/${maskedLast}`;
-  } catch {
-    return "Configured";
-  }
-}
 
 function toResponse(integration: {
   id: string;
@@ -90,17 +78,20 @@ const getSlackIntegrationRoute = createRoute({
   summary: "Get Slack integration",
   description:
     "Get the Slack integration for a project, or null when none is configured.",
-  middleware: [workspaceAccess.fromProject("projectId")] as const,
+  middleware: [
+    workspaceAccess.fromProject("projectId"),
+    requireWorkspacePermission({ project: ["read"] }),
+  ] as const,
   request: { params: projectIdParam },
   responses: {
     200: jsonResponse(
       "Slack integration details, or null",
       slackIntegrationSchema.nullable(),
     ),
-    400: errorResponse(
-      "Unknown project, or its workspace could not be determined",
+    403: errorResponse(
+      "No access to the project, or missing project:read permission",
     ),
-    403: errorResponse("No access to the project's workspace"),
+    404: errorResponse("Project not found"),
   },
 });
 
@@ -127,8 +118,9 @@ const createSlackIntegrationRoute = createRoute({
     ),
     400: errorResponse("The webhook URL failed validation"),
     403: errorResponse(
-      "No workspace access, or missing workspace:manage_settings",
+      "No access to the project, or missing workspace:manage_settings",
     ),
+    404: errorResponse("Project not found"),
   },
 });
 
@@ -155,9 +147,9 @@ const updateSlackIntegrationRoute = createRoute({
     ),
     400: errorResponse("The resulting config failed validation"),
     403: errorResponse(
-      "No workspace access, or missing workspace:manage_settings",
+      "No access to the project, or missing workspace:manage_settings",
     ),
-    404: errorResponse("Slack integration not found"),
+    404: errorResponse("Project or Slack integration not found"),
   },
 });
 
@@ -172,13 +164,10 @@ const deleteSlackIntegrationRoute = createRoute({
   request: { params: projectIdParam },
   responses: {
     200: jsonResponse("The integration was removed", deletedSchema),
-    400: errorResponse(
-      "Unknown project, or its workspace could not be determined",
-    ),
     403: errorResponse(
-      "No workspace access, or missing workspace:manage_settings",
+      "No access to the project, or missing workspace:manage_settings",
     ),
-    404: errorResponse("Slack integration not found"),
+    404: errorResponse("Project or Slack integration not found"),
   },
 });
 

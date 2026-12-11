@@ -1,3 +1,4 @@
+import enUS from "@i18n/en-US.json";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
@@ -41,23 +42,43 @@ function createWrapper() {
 const useLocation = vi.fn();
 const deleteTask = vi.fn(async () => {});
 const updateTask = vi.fn(async (input: Record<string, unknown>) => input);
-const setProject = vi.fn();
 let workspaceId = "workspace-1";
+let canUpdateTasks = true;
 let projects: { id: string; name: string; slug: string }[] | undefined;
-let storedProject: { id: string; columns: unknown[] } | null = null;
+let columnsError = false;
+let columnsFetching = false;
+const refetchColumns = vi.fn();
+let projectColumns:
+  | { id: string; slug: string; name: string; isFinal: boolean }[]
+  | undefined;
 let uploadAsset: ((file: File) => Promise<unknown>) | undefined;
 const stageUpload = vi.fn();
+let customFieldDefs: unknown[] | undefined;
+let projectMembers:
+  | { id: string; name: string; image: string | null }[]
+  | undefined;
 vi.mock("@/lib/upload-draft-asset", () => ({
   uploadDraftAsset: (...args: unknown[]) => stageUpload(...args),
 }));
 
 beforeEach(() => {
   workspaceId = "workspace-1";
+  canUpdateTasks = true;
   projects = [
     { id: "project-1", name: "Alpha", slug: "alp" },
     { id: "project-2", name: "Beta", slug: "bet" },
   ];
-  storedProject = null;
+  customFieldDefs = undefined;
+  projectMembers = undefined;
+  columnsError = false;
+  columnsFetching = false;
+  refetchColumns.mockImplementation(async () => ({
+    data: projectColumns,
+    isError: columnsError,
+  }));
+  projectColumns = [
+    { id: "todo", slug: "to-do", name: "To Do", isFinal: false },
+  ];
   useLocation.mockReturnValue({ pathname: "/dashboard/workspace/workspace-1" });
 });
 const createTask = vi.fn(async (input: Record<string, unknown>) => ({
@@ -134,19 +155,36 @@ vi.mock(
   }),
 );
 
+vi.mock("@/hooks/queries/workspace-users/use-get-project-members", () => ({
+  default: () => ({ data: projectMembers }),
+}));
+
 vi.mock("@/hooks/use-workspace-permission", () => ({
   useWorkspacePermission: () => ({
     canCreateTasks: () => true,
+    canUpdateTasks: () => canUpdateTasks,
     canCreateLabels: () => true,
   }),
 }));
 
-vi.mock("@/hooks/queries/project/use-get-projects", () => ({
-  default: () => ({ data: projects }),
+vi.mock("@/hooks/queries/column/use-get-columns", () => ({
+  useGetColumns: () => ({
+    data: projectColumns,
+    isError: columnsError,
+    isFetching: columnsFetching,
+    refetch: refetchColumns,
+  }),
 }));
 
-vi.mock("@/store/project", () => ({
-  default: () => ({ project: storedProject, setProject }),
+vi.mock(
+  "@/hooks/queries/custom-field/use-get-custom-fields-by-project",
+  () => ({
+    default: () => ({ data: customFieldDefs }),
+  }),
+);
+
+vi.mock("@/hooks/queries/project/use-get-projects", () => ({
+  default: () => ({ data: projects }),
 }));
 
 vi.mock("@/lib/toast", () => ({
@@ -154,11 +192,88 @@ vi.mock("@/lib/toast", () => ({
 }));
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string) => {
+      if (key === "tasks:popover.dueDate.clear")
+        return enUS.tasks.popover.dueDate.clear;
+      // Keep the real source bundle involved so a deleted clear label fails.
+      if (key === "common:modals.createTask.clearDueDate") {
+        const source: Record<string, unknown> = enUS.common.modals.createTask;
+        return typeof source.clearDueDate === "string"
+          ? source.clearDueDate
+          : key;
+      }
+      return key;
+    },
+    i18n: { language: "en-US" },
+  }),
   initReactI18next: { type: "3rdParty", init: vi.fn() },
 }));
 
 describe("CreateTaskModal", () => {
+  it("allows creating a task without offering labels when task updates are denied", async () => {
+    canUpdateTasks = false;
+    render(<CreateTaskModal open onClose={vi.fn()} />, {
+      wrapper: createWrapper(),
+    });
+    expect(
+      screen.getByRole("button", {
+        name: "common:modals.createTask.labels",
+      }),
+    ).toBeDisabled();
+    await chooseBeta();
+    enterTitle();
+    submit();
+    await vi.waitFor(() => expect(createTask).toHaveBeenCalledOnce());
+  });
+
+  it("stops offering recurrence when the target changes to a final column", async () => {
+    projectColumns = [
+      { id: "todo", slug: "to-do", name: "To Do", isFinal: false },
+      { id: "done", slug: "done", name: "Done", isFinal: true },
+    ];
+    const onClose = vi.fn();
+    const { rerender } = render(<CreateTaskModal open onClose={onClose} />, {
+      wrapper: createWrapper(),
+    });
+    await chooseBeta();
+    enterTitle();
+    fireEvent.click(screen.getByText("common:modals.createTask.dueDate"));
+    fireEvent.click(await screen.findByText("tasks:popover.recurrence.toggle"));
+    rerender(<CreateTaskModal open status="done" onClose={onClose} />);
+    expect(
+      screen.queryByText("tasks:popover.recurrence.toggle"),
+    ).not.toBeInTheDocument();
+    submit();
+    await vi.waitFor(() =>
+      expect(createTask).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "done", recurrence: undefined }),
+      ),
+    );
+  });
+
+  it("shows a translated clear-date action and clears the selected due date", async () => {
+    render(<CreateTaskModal open onClose={vi.fn()} />, {
+      wrapper: createWrapper(),
+    });
+    await chooseBeta();
+    const trigger = screen
+      .getByText("common:modals.createTask.dueDate")
+      .closest("button")!;
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByText("tasks:due.today"));
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByText("Clear date"));
+    expect(trigger).toHaveTextContent("common:modals.createTask.dueDate");
+    enterTitle();
+    submit();
+    await vi.waitFor(() =>
+      expect(createTask).toHaveBeenCalledWith(
+        expect.objectContaining({ dueDate: undefined }),
+      ),
+    );
+  });
+
   it("keeps unsaved input while discard confirmation is open", async () => {
     useLocation.mockReturnValue({
       pathname: "/dashboard/workspace/workspace-1/project/project-1/board",
@@ -243,6 +358,46 @@ describe("CreateTaskModal", () => {
     ).toBeTruthy();
   });
 
+  it("closes single-choice pickers after a selection", async () => {
+    projectMembers = [{ id: "user-1", name: "Ada", image: null }];
+
+    render(<CreateTaskModal open onClose={vi.fn()} />, {
+      wrapper: createWrapper(),
+    });
+
+    fireEvent.click(screen.getByText("common:modals.createTask.selectProject"));
+    fireEvent.click(await screen.findByText("Beta"));
+    await vi.waitFor(() => {
+      expect(screen.getAllByText("Beta")).toHaveLength(1);
+    });
+
+    fireEvent.click(screen.getByText("tasks:priority.no-priority"));
+    fireEvent.click(await screen.findByText("tasks:priority.high"));
+    await vi.waitFor(() => {
+      expect(screen.getAllByText("tasks:priority.high")).toHaveLength(1);
+    });
+
+    fireEvent.click(screen.getByText("common:modals.createTask.assign"));
+    fireEvent.click(await screen.findByText("Ada"));
+    await vi.waitFor(() => {
+      expect(screen.getAllByText("Ada")).toHaveLength(1);
+    });
+
+    fireEvent.click(screen.getByText("Ada"));
+    fireEvent.click(
+      await screen.findByText("common:modals.createTask.assignUnassigned"),
+    );
+    await vi.waitFor(() => {
+      expect(
+        screen.queryByText("common:modals.createTask.assignUnassigned"),
+      ).toBeNull();
+    });
+    expect(screen.queryByText("Ada")).toBeNull();
+    expect(
+      screen.getByText("common:modals.createTask.assign"),
+    ).toBeInTheDocument();
+  });
+
   it("shows a project picker and creates the task in the chosen project", async () => {
     useLocation.mockReturnValue({
       pathname: "/dashboard/workspace/workspace-1",
@@ -276,6 +431,205 @@ describe("CreateTaskModal", () => {
         }),
       );
     });
+  });
+
+  it("creates Home tasks in the first open custom column and shows its name", async () => {
+    projectColumns = [
+      { id: "done", slug: "done", name: "Finished", isFinal: true },
+      {
+        id: "ready",
+        slug: "ready-for-work",
+        name: "Ready for work",
+        isFinal: false,
+      },
+    ];
+    render(<CreateTaskModal open onClose={vi.fn()} />, {
+      wrapper: createWrapper(),
+    });
+    await chooseBeta();
+    expect(screen.getByText("Ready for work")).toBeInTheDocument();
+    enterTitle();
+    submit();
+    await vi.waitFor(() =>
+      expect(createTask).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "ready-for-work" }),
+      ),
+    );
+  });
+
+  it("creates a repeating task from the due date picker", async () => {
+    render(<CreateTaskModal open onClose={vi.fn()} />, {
+      wrapper: createWrapper(),
+    });
+    await chooseBeta();
+    enterTitle();
+    fireEvent.click(screen.getByText("common:modals.createTask.dueDate"));
+    fireEvent.click(await screen.findByText("tasks:popover.recurrence.toggle"));
+    submit();
+    await vi.waitFor(() =>
+      expect(createTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recurrence: expect.objectContaining({
+            frequency: "weekly",
+            interval: 1,
+          }),
+        }),
+      ),
+    );
+    // The rule follows the due date's weekday until the user picks days.
+    expect(createTask.mock.calls.at(-1)?.[0].recurrence).not.toHaveProperty(
+      "weekdays",
+    );
+  });
+
+  it("waits for the chosen project's columns before submitting", async () => {
+    projectColumns = undefined;
+    render(<CreateTaskModal open onClose={vi.fn()} />, {
+      wrapper: createWrapper(),
+    });
+    await chooseBeta();
+    enterTitle();
+    expect(
+      screen.getByText("common:modals.createTask.createButton"),
+    ).toBeDisabled();
+    submit();
+    expect(createTask).not.toHaveBeenCalled();
+  });
+
+  it("uses fresh workflow columns when a cached open column became final", async () => {
+    refetchColumns.mockResolvedValue({
+      data: [
+        { id: "todo", slug: "to-do", name: "Completed", isFinal: true },
+        { id: "ready", slug: "ready", name: "Ready", isFinal: false },
+      ],
+      isError: false,
+    });
+    render(<CreateTaskModal open onClose={vi.fn()} />, {
+      wrapper: createWrapper(),
+    });
+    await chooseBeta();
+    enterTitle();
+    submit();
+    await vi.waitFor(() =>
+      expect(createTask).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "ready" }),
+      ),
+    );
+  });
+
+  it("does not create from cached columns when the submission refresh fails", async () => {
+    refetchColumns.mockResolvedValue({ data: projectColumns, isError: true });
+    render(<CreateTaskModal open onClose={vi.fn()} />, {
+      wrapper: createWrapper(),
+    });
+    await chooseBeta();
+    enterTitle();
+    submit();
+    await vi.waitFor(() => expect(refetchColumns).toHaveBeenCalledOnce());
+    expect(createTask).not.toHaveBeenCalled();
+  });
+
+  it("waits for refreshing cached workflow columns", async () => {
+    columnsFetching = true;
+    render(<CreateTaskModal open onClose={vi.fn()} />, {
+      wrapper: createWrapper(),
+    });
+    await chooseBeta();
+    enterTitle();
+    expect(
+      screen.getByText("common:modals.createTask.createButton"),
+    ).toBeDisabled();
+    submit();
+    expect(createTask).not.toHaveBeenCalled();
+  });
+
+  it("does not publish after closing during workflow verification", async () => {
+    let finish!: (value: unknown) => void;
+    refetchColumns.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const view = render(<CreateTaskModal open onClose={vi.fn()} />, {
+      wrapper: createWrapper(),
+    });
+    await chooseBeta();
+    enterTitle();
+    submit();
+    view.rerender(<CreateTaskModal open={false} onClose={vi.fn()} />);
+    await act(async () => {
+      finish({ data: projectColumns, isError: false });
+    });
+    expect(createTask).not.toHaveBeenCalled();
+  });
+
+  it("offers a retry when project statuses could not be loaded", async () => {
+    projectColumns = undefined;
+    columnsError = true;
+    render(<CreateTaskModal open onClose={vi.fn()} />, {
+      wrapper: createWrapper(),
+    });
+    await chooseBeta();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "common:modals.createTask.statusLoadError",
+    );
+    fireEvent.click(screen.getByText("common:error.tryAgain"));
+    expect(refetchColumns).toHaveBeenCalledOnce();
+    submit();
+    expect(createTask).not.toHaveBeenCalled();
+  });
+
+  it("uses planned instead of an ambiguous open/final status slug", async () => {
+    projectColumns = [
+      { id: "done", slug: "shared", name: "Finished", isFinal: true },
+      { id: "open", slug: "shared", name: "Open", isFinal: false },
+    ];
+    render(<CreateTaskModal open onClose={vi.fn()} />, {
+      wrapper: createWrapper(),
+    });
+    await chooseBeta();
+    enterTitle();
+    submit();
+    await vi.waitFor(() =>
+      expect(createTask).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "planned" }),
+      ),
+    );
+  });
+
+  it("uses planned when every column is final", async () => {
+    projectColumns = [
+      { id: "done", slug: "done", name: "Finished", isFinal: true },
+    ];
+    render(<CreateTaskModal open onClose={vi.fn()} />, {
+      wrapper: createWrapper(),
+    });
+    await chooseBeta();
+    enterTitle();
+    submit();
+    await vi.waitFor(() =>
+      expect(createTask).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "planned" }),
+      ),
+    );
+  });
+
+  it("keeps an explicit planned status even when the project has custom columns", async () => {
+    projectColumns = [
+      { id: "ready", slug: "ready", name: "Ready", isFinal: false },
+    ];
+    render(<CreateTaskModal open status="planned" onClose={vi.fn()} />, {
+      wrapper: createWrapper(),
+    });
+    await chooseBeta();
+    enterTitle();
+    submit();
+    await vi.waitFor(() =>
+      expect(createTask).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "planned" }),
+      ),
+    );
   });
 
   it("hides the picker when a project is in scope from the route", () => {
@@ -315,7 +669,6 @@ function submit() {
 
 describe("CreateTaskModal context isolation", () => {
   it("never falls back to the last globally visited project", () => {
-    storedProject = { id: "foreign-project", columns: [] };
     render(<CreateTaskModal open onClose={vi.fn()} />, {
       wrapper: createWrapper(),
     });
@@ -465,6 +818,69 @@ describe("CreateTaskModal context isolation", () => {
     view.rerender(<CreateTaskModal open={false} onClose={vi.fn()} />);
     expect(createTask).not.toHaveBeenCalled();
     expect(deleteTask).not.toHaveBeenCalled();
-    expect(setProject).not.toHaveBeenCalled();
+  });
+});
+
+const customField = (
+  id: string,
+  type: string,
+  required: boolean,
+  defaultValue: string | null = null,
+) => ({
+  id,
+  projectId: "project-2",
+  name: id,
+  type,
+  required,
+  defaultValue,
+  options: null,
+  position: 0,
+  createdAt: "",
+  updatedAt: "",
+});
+
+describe("CreateTaskModal custom fields", () => {
+  it("flags empty required fields instead of creating, then sends the filled values", async () => {
+    customFieldDefs = [
+      customField("customer", "text", true),
+      customField("billable", "boolean", true, "false"),
+      customField("points", "number", false),
+    ];
+    render(<CreateTaskModal open onClose={vi.fn()} projectId="project-2" />, {
+      wrapper: createWrapper(),
+    });
+    enterTitle();
+    submit();
+
+    expect(
+      await screen.findByText("tasks:customFields.missingRequired"),
+    ).toBeInTheDocument();
+    expect(createTask).not.toHaveBeenCalled();
+    const customerChip = document.querySelector(
+      '[data-custom-field="customer"]',
+    ) as HTMLElement;
+    expect(document.activeElement).toBe(customerChip);
+
+    fireEvent.click(customerChip);
+    const input = await screen.findByLabelText("customer");
+    fireEvent.change(input, { target: { value: "Acme Corp" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await vi.waitFor(() =>
+      expect(
+        screen.queryByText("tasks:customFields.missingRequired"),
+      ).not.toBeInTheDocument(),
+    );
+    submit();
+    await vi.waitFor(() =>
+      expect(createTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          customFields: [
+            { fieldId: "customer", value: "Acme Corp" },
+            { fieldId: "billable", value: "false" },
+          ],
+        }),
+      ),
+    );
   });
 });

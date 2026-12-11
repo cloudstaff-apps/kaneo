@@ -1,5 +1,6 @@
 import { and, asc, eq, isNotNull, notInArray } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
+import createActivities from "../../activity/controllers/create-activities";
 import db from "../../database";
 import {
   assetTable,
@@ -7,9 +8,12 @@ import {
   externalLinkTable,
   integrationTable,
   projectTable,
+  tangledTaskOwnershipTable,
   taskTable,
 } from "../../database/schema";
 import { publishEvent } from "../../events";
+import { assertProjectAccess } from "../../project-access/assert-project-access";
+import { filterUsersWithProjectAccess } from "../../project-access/filter-users-with-project-access";
 import { claimTaskNumber } from "./claim-task-numbers";
 import { nextTaskPosition } from "./next-task-position";
 
@@ -108,6 +112,8 @@ async function moveTask({
     });
   }
 
+  await assertProjectAccess(currentUserId, destinationProjectId);
+
   const resolvedColumn = await resolveDestinationStatus(
     destinationProjectId,
     existingTask.status,
@@ -162,6 +168,38 @@ async function moveTask({
       });
     }
 
+    let movedTask = updatedTask;
+    const assigneeId = updatedTask.userId;
+    if (
+      assigneeId &&
+      !(
+        await filterUsersWithProjectAccess(
+          [assigneeId],
+          destinationProjectId,
+          tx,
+        )
+      ).has(assigneeId)
+    ) {
+      const [unassignedTask] = await tx
+        .update(taskTable)
+        .set({ userId: null })
+        .where(eq(taskTable.id, taskId))
+        .returning();
+      movedTask = unassignedTask ?? { ...updatedTask, userId: null };
+      await createActivities(
+        [
+          {
+            taskId,
+            type: "unassigned",
+            userId: currentUserId,
+            content: null,
+            eventData: {},
+          },
+        ],
+        tx,
+      );
+    }
+
     await tx
       .delete(externalLinkTable)
       .where(
@@ -179,16 +217,41 @@ async function moveTask({
       );
 
     await tx
+      .delete(tangledTaskOwnershipTable)
+      .where(eq(tangledTaskOwnershipTable.taskId, taskId));
+
+    await tx
       .update(assetTable)
       .set({ projectId: destinationProjectId })
       .where(eq(assetTable.taskId, taskId));
 
-    return updatedTask;
+    await createActivities(
+      [
+        {
+          taskId,
+          type: "moved",
+          userId: currentUserId,
+          content: null,
+          eventData: {
+            fromProjectId: sourceProject.id,
+            fromProjectName: sourceProject.name,
+            toProjectId: destinationProject.id,
+            toProjectName: destinationProject.name,
+            oldStatus: existingTask.status,
+            newStatus: resolvedColumn.slug,
+          },
+        },
+      ],
+      tx,
+    );
+
+    return movedTask;
   });
 
   await publishEvent("task.moved", {
     taskId,
     type: "moved",
+    workspaceId: sourceProject.workspaceId,
     userId: currentUserId,
     fromProjectId: sourceProject.id,
     fromProjectName: sourceProject.name,

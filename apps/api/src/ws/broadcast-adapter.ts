@@ -1,16 +1,12 @@
-export type ProjectBroadcastMessage = {
-  type: string;
-  projectId: string;
-  taskId?: string;
-  tasks?: Array<{ id: string; position: number; status?: string }>;
-  sourceTaskId?: string;
-  targetTaskId?: string;
-};
+import type { ProjectBroadcastMessage } from "./project-message-schema";
+
+export type { ProjectBroadcastMessage } from "./project-message-schema";
 
 export type BroadcastMessage = {
   projectId: string;
   message: ProjectBroadcastMessage;
   excludeInitiatorId?: string;
+  authorizationBatch?: string;
 };
 
 export type UserBroadcastMessage = {
@@ -35,7 +31,10 @@ export type BroadcastAdapter = {
     handler: (msg: BroadcastMessage) => void | Promise<void>,
   ): Promise<void>;
 
-  subscribeToUser(handler: (msg: UserBroadcast) => void): Promise<void>;
+  subscribeToUser(
+    handler: (msg: UserBroadcast) => void | Promise<void>,
+    onRecovery?: () => Promise<void>,
+  ): Promise<void>;
 
   /** Cleanup on shutdown */
   shutdown(): Promise<void>;

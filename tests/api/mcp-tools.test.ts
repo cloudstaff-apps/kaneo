@@ -9,23 +9,28 @@ import {
 import {
   type McpToolRegistrar,
   registerMcpTools,
+  toMcpToolRegistrar,
 } from "../../apps/api/src/mcp/tools";
 
-type ToolCallback = (args: unknown) => Promise<{
-  content: Array<{ text: string }>;
-  isError?: boolean;
-}>;
+type ToolCallback = Parameters<McpToolRegistrar["registerTool"]>[2];
 
 function collectTools() {
   const tools = new Map<string, ToolCallback>();
-  const registrar: McpToolRegistrar = {
-    registerTool: (name, _config, callback) => tools.set(name, callback),
+  const configs = new Map<
+    string,
+    { annotations?: { readOnlyHint?: boolean } }
+  >();
+  const server: Parameters<typeof toMcpToolRegistrar>[0] = {
+    registerTool: (name, config, callback) => {
+      configs.set(name, config);
+      tools.set(name, callback);
+    },
   };
-  registerMcpTools(registrar, "http://api.test", "test-token");
-  return tools;
+  registerMcpTools(toMcpToolRegistrar(server), "http://api.test", "test-token");
+  return { tools, configs };
 }
 
-const tools = collectTools();
+const { tools, configs } = collectTools();
 
 function call(name: string, args: unknown = {}) {
   const tool = tools.get(name);
@@ -58,6 +63,14 @@ function lastRequest() {
 }
 
 describe("MCP tool catalog", () => {
+  it("preserves read-only annotations in the API MCP server registration", () => {
+    expect(configs.get("list_tasks")?.annotations?.readOnlyHint).toBe(true);
+    expect(configs.get("get_task")?.annotations?.readOnlyHint).toBe(true);
+    expect(configs.get("create_task")?.annotations?.readOnlyHint).toBe(
+      undefined,
+    );
+  });
+
   it("resolves workspace members", async () => {
     await call("list_workspace_members", { workspaceId: "ws 1" });
 
@@ -96,6 +109,40 @@ describe("MCP tool catalog", () => {
     await call("list_project_columns", { projectId: "p1" });
 
     expect(lastRequest().url).toBe("http://api.test/api/column/p1");
+  });
+
+  it("reads custom field definitions and task values", async () => {
+    await call("list_project_custom_fields", { projectId: "p1" });
+    expect(lastRequest().url).toBe(
+      "http://api.test/api/custom-field/project/p1",
+    );
+
+    await call("get_task_custom_field_values", { taskId: "t1" });
+    expect(lastRequest().url).toBe("http://api.test/api/custom-field/task/t1");
+  });
+
+  it("sets a multiselect custom field value and clears it", async () => {
+    await call("set_task_custom_field_value", {
+      taskId: "t1",
+      fieldId: "f1",
+      value: ["Frontend", "API"],
+    });
+    expect(lastRequest()).toMatchObject({
+      url: "http://api.test/api/custom-field/value",
+      method: "PUT",
+      body: { taskId: "t1", fieldId: "f1", value: '["Frontend","API"]' },
+    });
+
+    await call("set_task_custom_field_value", {
+      taskId: "t1",
+      fieldId: "f1",
+      value: null,
+    });
+    expect(lastRequest().body).toEqual({
+      taskId: "t1",
+      fieldId: "f1",
+      value: "",
+    });
   });
 
   it("deletes a task", async () => {
@@ -167,6 +214,48 @@ describe("MCP tool catalog", () => {
     expect(apiFetch).not.toHaveBeenCalled();
   });
 
+  it("sets and stops a task's recurrence", async () => {
+    await call("update_task_recurrence", {
+      taskId: "t1",
+      frequency: "weekly",
+      interval: 2,
+      weekdays: [1, 5],
+      timeZone: "Europe/Madrid",
+    });
+    expect(lastRequest()).toMatchObject({
+      url: "http://api.test/api/task/recurrence/t1",
+      method: "PUT",
+      body: {
+        recurrence: {
+          frequency: "weekly",
+          interval: 2,
+          weekdays: [1, 5],
+          timeZone: "Europe/Madrid",
+        },
+      },
+    });
+
+    await call("update_task_recurrence", {
+      taskId: "t1",
+      frequency: "daily",
+      timeZone: "Asia/Tokyo",
+    });
+    expect(lastRequest().body).toEqual({
+      recurrence: { frequency: "daily", interval: 1, timeZone: "Asia/Tokyo" },
+    });
+
+    const requests = apiFetch.mock.calls.length;
+    const missingZone = await call("update_task_recurrence", {
+      taskId: "t1",
+      frequency: "daily",
+    });
+    expect(missingZone.isError).toBe(true);
+    expect(apiFetch.mock.calls.length).toBe(requests);
+
+    await call("update_task_recurrence", { taskId: "t1" });
+    expect(lastRequest().body).toEqual({ recurrence: null });
+  });
+
   it("reads time entries for a task and by id", async () => {
     await call("list_task_time_entries", { taskId: "t1" });
     expect(lastRequest().url).toBe("http://api.test/api/time-entry/task/t1");
@@ -224,6 +313,11 @@ describe("MCP tool catalog", () => {
     const result = await call("delete_task", { taskId: "missing" });
 
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain("Task not found");
+    expect(result.content).toContainEqual(
+      expect.objectContaining({
+        type: "text",
+        text: expect.stringContaining("Task not found"),
+      }),
+    );
   });
 });

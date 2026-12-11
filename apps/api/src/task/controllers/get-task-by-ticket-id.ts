@@ -1,27 +1,33 @@
-import { and, eq, ilike, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import db from "../../database";
+import { projectTable, taskTable, workspaceTable } from "../../database/schema";
 import {
-  projectTable,
-  taskTable,
-  userTable,
-  workspaceUserTable,
-} from "../../database/schema";
-import { escapeLikePattern } from "../../search/like-pattern";
-import { TASK_SHORT_ID_PATTERN } from "../../search/task-short-id";
-import { hasInstanceAdminRole } from "../../utils/instance-admin-role";
+  isSameProjectKey,
+  mayMatchProjectKey,
+} from "../../project/project-key";
+import { projectAccessCondition } from "../../project-access/project-access-condition";
+import type { PermissionMap } from "../../utils/role-permissions";
+import { workspacePermissionGrants } from "../../utils/workspace-permission-grants";
+import { workspaceIsActive } from "../../workspace/archive/active-workspace-sql";
+import { TICKET_ID_PATTERN } from "../ticket-id";
 import getTask from "./get-task";
 
 export default async function getTaskByTicketId(
   ticketId: string,
   userId: string,
-  workspaceId?: string,
-  projectId?: string,
+  {
+    workspaceId,
+    workspaceSlug,
+    projectId,
+  }: { workspaceId?: string; workspaceSlug?: string; projectId?: string } = {},
+  apiKeyPermissions?: PermissionMap | null,
 ) {
-  const match = ticketId.normalize("NFKC").match(TASK_SHORT_ID_PATTERN);
+  const match = ticketId.normalize("NFKC").match(TICKET_ID_PATTERN);
+  const projectKey = match?.[1];
   const number = Number(match?.[2]);
   if (
-    !match?.[1] ||
+    !projectKey ||
     !Number.isSafeInteger(number) ||
     number < 1 ||
     number > 2_147_483_647
@@ -29,43 +35,78 @@ export default async function getTaskByTicketId(
     throw new HTTPException(400, { message: "Invalid task ticket ID" });
   }
 
-  const [user] = await db
-    .select({ role: userTable.role })
-    .from(userTable)
-    .where(eq(userTable.id, userId))
-    .limit(1);
+  const grants = await workspacePermissionGrants(userId, {
+    apiKeyPermissions,
+    workspaceIds: workspaceId ? [workspaceId] : undefined,
+  });
+  const taskRead = { task: ["read"] };
+  const readableWorkspaceIds = grants.workspaceIds.filter((id) =>
+    grants.allows(id, taskRead),
+  );
 
-  const memberWorkspaces = db
-    .select({ workspaceId: workspaceUserTable.workspaceId })
-    .from(workspaceUserTable)
-    .where(eq(workspaceUserTable.userId, userId));
+  let slugWorkspaceIds: string[] | undefined;
+  if (workspaceSlug) {
+    const slugMatches = await db
+      .select({ id: workspaceTable.id, slug: workspaceTable.slug })
+      .from(workspaceTable)
+      .where(sql`lower(${workspaceTable.slug}) = lower(${workspaceSlug})`);
+    const readableMatches = slugMatches.filter((workspace) =>
+      grants.allows(workspace.id, taskRead),
+    );
+    const exactMatch = readableMatches.find(
+      (workspace) => workspace.slug === workspaceSlug,
+    );
+    slugWorkspaceIds = exactMatch
+      ? [exactMatch.id]
+      : readableMatches.map((workspace) => workspace.id);
+    if (slugWorkspaceIds.length === 0) {
+      throw new HTTPException(404, { message: "Task not found" });
+    }
+  }
 
-  const matches = await db
-    .select({ id: taskTable.id })
+  const candidates = await db
+    .select({
+      id: taskTable.id,
+      workspaceId: projectTable.workspaceId,
+      slug: projectTable.slug,
+      archivedAt: projectTable.archivedAt,
+    })
     .from(taskTable)
     .innerJoin(projectTable, eq(taskTable.projectId, projectTable.id))
     .where(
       and(
-        ilike(projectTable.slug, escapeLikePattern(match[1])),
         eq(taskTable.number, number),
+        workspaceIsActive(projectTable.workspaceId),
+        mayMatchProjectKey(projectKey),
         workspaceId ? eq(projectTable.workspaceId, workspaceId) : undefined,
+        slugWorkspaceIds
+          ? inArray(projectTable.workspaceId, slugWorkspaceIds)
+          : undefined,
         projectId ? eq(projectTable.id, projectId) : undefined,
-        hasInstanceAdminRole(user?.role)
+        grants.isInstanceAdmin
           ? undefined
-          : inArray(projectTable.workspaceId, memberWorkspaces),
+          : inArray(projectTable.workspaceId, readableWorkspaceIds),
+        projectAccessCondition(userId, projectTable.id),
       ),
-    )
-    .limit(2);
+    );
 
-  const matchedTask = matches[0];
+  const rank = (candidate: { archivedAt: Date | null }) =>
+    candidate.archivedAt?.getTime() ?? Number.POSITIVE_INFINITY;
+  const [matchedTask, nextMatch] = candidates
+    .filter((candidate) => grants.allows(candidate.workspaceId, taskRead))
+    .filter((candidate) => isSameProjectKey(candidate.slug, projectKey))
+    .sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) > rank(b) ? -1 : 1));
   if (!matchedTask) {
     throw new HTTPException(404, { message: "Task not found" });
   }
-  if (matches.length > 1) {
+  if (nextMatch && rank(nextMatch) === rank(matchedTask)) {
     throw new HTTPException(409, {
       message: "Task ticket ID matches multiple accessible tasks",
     });
   }
 
-  return getTask(matchedTask.id);
+  return {
+    ...(await getTask(matchedTask.id)),
+    workspaceId: matchedTask.workspaceId,
+  };
 }

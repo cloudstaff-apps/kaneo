@@ -1,12 +1,14 @@
 import { retryStorageCleanup } from "../storage/cleanup-queue";
 import { cleanupDraftUploads } from "./draft-upload-cleanup";
 import { replayDeferredIssueEdits } from "../plugins/github/services/deferred-issue-edits";
+import { replayDeferredLabelFields } from "../plugins/sync/replay-deferred-label-fields";
 import * as Sentry from "@sentry/node";
 import { Cron } from "croner";
 import { checkDueDateReminders } from "./due-date-reminders";
 import { checkProjectWebhookReminders } from "./project-webhook-reminders";
 import { reconcileWorkspaceSeats } from "./seat-reconciliation";
 import { checkTrialReminders } from "./trial-reminders";
+import { reconcileTangledRepositories } from "./tangled-branch-reconciliation";
 
 const jobs: Cron[] = [];
 
@@ -51,7 +53,24 @@ export function initializeScheduler(): void {
   jobs.push(
     new Cron(
       "* * * * *",
+      { protect: true },
+      withCheckIn(
+        "tangled-branch-reconciliation",
+        reconcileTangledRepositories,
+      ),
+    ),
+  );
+  jobs.push(
+    new Cron(
+      "* * * * *",
       withCheckIn("deferred-issue-edits", replayDeferredIssueEdits),
+    ),
+  );
+  jobs.push(
+    new Cron(
+      "* * * * *",
+      { protect: true },
+      withCheckIn("deferred-label-fields", replayDeferredLabelFields),
     ),
   );
   jobs.push(

@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  formatDuration,
-  MAX_DURATION_SECONDS,
-  parseDuration,
-  totalLoggedSeconds,
-} from "./duration";
+import { MAX_DURATION_SECONDS, parseDuration } from "./duration";
 
 describe("parseDuration", () => {
   it("reads a bare number as minutes", () => {
@@ -52,43 +47,5 @@ describe("parseDuration", () => {
     expect(parseDuration("24h")).toBe(MAX_DURATION_SECONDS);
     expect(parseDuration("25h")).toBeNull();
     expect(parseDuration("999999")).toBeNull();
-  });
-});
-
-describe("formatDuration", () => {
-  it("formats hours, minutes and both", () => {
-    expect(formatDuration(7200)).toBe("2h");
-    expect(formatDuration(1800)).toBe("30m");
-    expect(formatDuration(5400)).toBe("1h 30m");
-  });
-
-  it("falls back to zero for missing or running entries", () => {
-    expect(formatDuration(null)).toBe("0m");
-    expect(formatDuration(undefined)).toBe("0m");
-    expect(formatDuration(0)).toBe("0m");
-  });
-
-  it("round-trips what parseDuration produces", () => {
-    for (const input of ["2h", "30m", "1h 30m"]) {
-      expect(formatDuration(parseDuration(input))).toBe(input);
-    }
-  });
-});
-
-describe("totalLoggedSeconds", () => {
-  it("sums stored durations", () => {
-    expect(totalLoggedSeconds([{ duration: 3600 }, { duration: 1800 }])).toBe(
-      5400,
-    );
-  });
-
-  it("skips running entries that have no duration yet", () => {
-    expect(totalLoggedSeconds([{ duration: 3600 }, { duration: null }])).toBe(
-      3600,
-    );
-  });
-
-  it("is zero for an empty task", () => {
-    expect(totalLoggedSeconds([])).toBe(0);
   });
 });

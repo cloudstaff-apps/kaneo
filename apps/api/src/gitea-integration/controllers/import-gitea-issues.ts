@@ -1,3 +1,11 @@
+import {
+  importNumberedProviderCollections,
+  type ProviderImportResult,
+} from "../../import/numbered-provider-import";
+import { confirmedFieldLabels } from "../../plugins/sync/field-labels";
+import { acceptsIssue } from "../../plugins/sync/rules";
+import { canSyncTask } from "../../plugins/sync/eligibility";
+import { sameConfig } from "../../plugins/sync/same-config";
 import { and, eq, inArray, notInArray } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import db from "../../database";
@@ -17,7 +25,6 @@ import {
   type GiteaIssue,
   type GiteaComment,
   type GiteaLabel,
-  type GiteaPullRequest,
 } from "../../plugins/gitea/utils/gitea-api";
 import {
   createExternalLink,
@@ -37,13 +44,6 @@ import {
   withIntegrationTask,
 } from "../../plugins/github/services/integration-task-scope";
 
-type ImportResult = {
-  imported: number;
-  updated: number;
-  skipped: number;
-  errors?: string[];
-};
-
 type LabelLike = { name?: string };
 
 function toPriorityLabels(labels: GiteaLabel[]): LabelLike[] {
@@ -52,12 +52,7 @@ function toPriorityLabels(labels: GiteaLabel[]): LabelLike[] {
 
 export async function importGiteaIssues(
   projectId: string,
-): Promise<ImportResult> {
-  const errors: string[] = [];
-  let imported = 0;
-  let updated = 0;
-  let skipped = 0;
-
+): Promise<ProviderImportResult> {
   const project = await db.query.projectTable.findFirst({
     where: eq(projectTable.id, projectId),
   });
@@ -105,97 +100,48 @@ export async function importGiteaIssues(
 
   const client = createGiteaClient(config);
 
-  const allIssues: GiteaIssue[] = [];
-  let page = 1;
-
-  while (true) {
-    const issues = await client.listIssues(
-      config.repositoryOwner,
-      config.repositoryName,
-      page,
-      "open",
-    );
-
-    if (issues.length === 0) break;
-
-    const issuesOnly = issues.filter((issue) => !issue.pull_request);
-    allIssues.push(...issuesOnly);
-
-    if (issues.length < 100) break;
-    page++;
-  }
-
-  for (const issue of allIssues) {
-    try {
-      const result = await importSingleIssue(
-        issue,
-        integration.id,
-        projectId,
-        project.workspaceId,
-        config,
-        client,
-      );
-
-      if (result === "imported") {
-        imported++;
-      } else if (result === "updated") {
-        updated++;
-      } else {
-        skipped++;
-      }
-    } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-      errors.push(`Issue #${issue.number}: ${errorMessage}`);
-    }
-  }
-
-  const allPRs: GiteaPullRequest[] = [];
-  page = 1;
-
-  while (true) {
-    const pulls = await client.listPulls(
-      config.repositoryOwner,
-      config.repositoryName,
-      page,
-    );
-
-    if (pulls.length === 0) break;
-
-    allPRs.push(...pulls);
-
-    if (pulls.length < 100) break;
-    page++;
-  }
-
-  for (const pr of allPRs) {
-    try {
-      if (!pr.head?.ref) {
-        continue;
-      }
-      await linkPullRequestToTask(
-        {
-          ...pr,
-          head: { ref: pr.head.ref },
-        },
-        integration.id,
-        projectId,
-        project.slug,
-        config,
-      );
-    } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-      errors.push(`PR #${pr.number}: ${errorMessage}`);
-    }
-  }
-
-  return {
-    imported,
-    updated,
-    skipped,
-    ...(errors.length > 0 ? { errors } : {}),
-  };
+  return importNumberedProviderCollections(
+    {
+      name: "issues",
+      pageSize: 100,
+      load: (page) =>
+        client.listIssues(
+          config.repositoryOwner,
+          config.repositoryName,
+          page,
+          "open",
+        ),
+      identify: (issue) => `Issue #${issue.number}`,
+      async apply(issue) {
+        if (issue.pull_request) return;
+        return importSingleIssue(
+          issue,
+          integration.id,
+          projectId,
+          project.workspaceId,
+          config,
+          client,
+        );
+      },
+    },
+    {
+      name: "pull requests",
+      pageSize: 100,
+      load: (page) =>
+        client.listPulls(config.repositoryOwner, config.repositoryName, page),
+      identify: (pr) => `PR #${pr.number}`,
+      async apply(pr) {
+        if (!pr.head?.ref) return;
+        await linkPullRequestToTask(
+          { ...pr, head: { ref: pr.head.ref } },
+          integration.id,
+          projectId,
+          project.slug,
+          config,
+        );
+      },
+    },
+  );
 }
 
 async function importSingleIssue(
@@ -211,6 +157,8 @@ async function importSingleIssue(
     "issue",
     issue.number.toString(),
   );
+
+  if (!existingLink && !acceptsIssue(config, issue.labels)) return "skipped";
 
   const labels = issue.labels ?? [];
   const adaptedLabels = toPriorityLabels(labels);
@@ -235,7 +183,11 @@ async function importSingleIssue(
             ),
           )
           .for("update");
-        if (!linked) return "skipped" as const;
+        if (
+          !linked ||
+          !(await canSyncTask(existingLink.taskId, integrationId, database))
+        )
+          return "skipped" as const;
 
         const updateData: Record<string, unknown> = {
           title: issue.title,
@@ -256,6 +208,7 @@ async function importSingleIssue(
           workspaceId,
           database,
         );
+        await canSyncTask(existingLink.taskId, integrationId, database);
 
         await importCommentsForTask(comments, existingLink.taskId, database);
 
@@ -280,6 +233,21 @@ async function importSingleIssue(
     null,
     { id: integrationId, projectId, project: { workspaceId } },
     async (tx) => {
+      const binding = await tx.query.integrationTable.findFirst({
+        where: eq(integrationTable.id, integrationId),
+      });
+      if (
+        !binding ||
+        !sameConfig(binding.config, JSON.stringify(config)) ||
+        !acceptsIssue(binding.config, issue.labels) ||
+        (await findExternalLink(
+          integrationId,
+          "issue",
+          String(issue.number),
+          tx,
+        ))
+      )
+        return null;
       const nextNumber = await claimTaskNumber(projectId, tx);
 
       const taskValues: typeof taskTable.$inferInsert = {
@@ -313,12 +281,14 @@ async function importSingleIssue(
             state: issue.state,
             createdFrom: "gitea-import",
             author: issue.user?.login ?? issue.user?.username,
+            ...confirmedFieldLabels(issue.labels),
           },
         },
         tx,
       );
 
       await importLabelsForTask(labels, created.id, workspaceId, tx);
+      await canSyncTask(created.id, integrationId, tx, binding.config);
 
       await importCommentsForTask(comments, created.id, tx);
 
@@ -328,6 +298,7 @@ async function importSingleIssue(
   if (!createdTask) return "skipped";
 
   await publishEvent("task.created", {
+    workspaceId,
     ...createdTask,
     taskId: createdTask.id,
     userId: createdTask.userId ?? "",

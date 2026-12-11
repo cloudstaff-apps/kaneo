@@ -1,6 +1,10 @@
+import { invalidateBulkTaskStatus } from "./invalidate-bulk-task-status";
+import { useBulkArchiveTasks } from "./use-bulk-archive-tasks";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { invalidateMyWork } from "@/lib/invalidate-my-work";
 import bulkOperation from "@/fetchers/task/bulk-operation";
 import deleteTask from "@/fetchers/task/delete-task";
+import { removeTasksFromRelations } from "./remove-task-from-relations";
 
 export function useBulkOperations() {
   const queryClientRef = useQueryClient();
@@ -8,41 +12,27 @@ export function useBulkOperations() {
   const invalidateCommon = () => {
     queryClientRef.invalidateQueries({ queryKey: ["tasks"] });
     queryClientRef.invalidateQueries({ queryKey: ["projects"] });
+    invalidateMyWork(queryClientRef);
   };
 
   const bulkDelete = useMutation({
     mutationFn: async (taskIds: string[]) => {
       await Promise.all(taskIds.map((id) => deleteTask(id)));
     },
-    onSuccess: invalidateCommon,
+    onSuccess: (_, taskIds) => {
+      removeTasksFromRelations(queryClientRef, taskIds);
+      invalidateCommon();
+    },
   });
 
-  const bulkArchive = useMutation({
-    mutationFn: async (taskIds: string[]) => {
-      await bulkOperation({
-        taskIds,
-        operation: "updateStatus",
-        value: "archived",
-      });
-    },
-    onSuccess: invalidateCommon,
-  });
+  const bulkArchive = useBulkArchiveTasks();
 
   const bulkChangeStatus = useMutation({
-    mutationFn: async ({
-      taskIds,
-      status,
-    }: {
-      taskIds: string[];
-      status: string;
-    }) => {
-      await bulkOperation({
-        taskIds,
-        operation: "updateStatus",
-        value: status,
-      });
+    mutationFn: ({ taskIds, status }: { taskIds: string[]; status: string }) =>
+      bulkOperation({ taskIds, operation: "updateStatus", value: status }),
+    onSuccess: (_, { taskIds }) => {
+      invalidateBulkTaskStatus(queryClientRef, taskIds);
     },
-    onSuccess: invalidateCommon,
   });
 
   const bulkAssign = useMutation({
@@ -146,8 +136,10 @@ export function useBulkOperations() {
 
   return {
     bulkDelete: bulkDelete.mutateAsync,
+    isDeleting: bulkDelete.isPending,
     bulkArchive: bulkArchive.mutateAsync,
     bulkChangeStatus: bulkChangeStatus.mutateAsync,
+    isChangingStatus: bulkChangeStatus.isPending,
     bulkAssign: bulkAssign.mutateAsync,
     bulkMoveToBacklog: bulkMoveToBacklog.mutateAsync,
     bulkMoveToBoard: bulkMoveToBoard.mutateAsync,

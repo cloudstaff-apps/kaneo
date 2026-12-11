@@ -1,13 +1,4 @@
-import {
-  and,
-  eq,
-  inArray,
-  isNotNull,
-  max,
-  ne,
-  notInArray,
-  sql,
-} from "drizzle-orm";
+import { and, eq, inArray, isNotNull, max, notInArray, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import createActivities from "../../activity/controllers/create-activities";
 import db from "../../database";
@@ -15,15 +6,21 @@ import {
   assetTable,
   externalLinkTable,
   integrationTable,
+  labelDeletionTable,
   labelTable,
   projectTable,
   taskRelationTable,
   taskTable,
   userNotificationWorkspaceProjectTable,
+  workspaceMemberProjectTable,
   workspaceUserTable,
 } from "../../database/schema";
 import { publishEvent } from "../../events";
+import { grantProjectToRestrictedMember } from "../../project-access/grant-project-to-restricted-member";
+import { filterUsersWithProjectAccess } from "../../project-access/filter-users-with-project-access";
 import { closeProjectConnections } from "../../ws";
+import { findProjectKeyConflict } from "../project-key";
+import { lockProjectOrdering } from "./project-placement";
 
 async function moveProject(
   id: string,
@@ -41,9 +38,7 @@ async function moveProject(
     // Use a stable order for both workspaces before locking the project row.
     // This also keeps source reorders from updating a project after it moves.
     for (const workspaceId of [sourceWorkspaceId, targetWorkspaceId].sort()) {
-      await tx.execute(
-        sql`SELECT pg_advisory_xact_lock(1524, hashtext(${workspaceId}))`,
-      );
+      await lockProjectOrdering(tx, workspaceId);
     }
     // Locked for the life of the transaction: the request was authorized
     // against the source workspace, so a concurrent move would invalidate that
@@ -72,17 +67,12 @@ async function moveProject(
     // rather than silently renaming a project out from under its ticket ids.
     // Compared case-insensitively, since the lookup is. Archived projects
     // count: their tasks still resolve by short id.
-    const [keyConflict] = await tx
-      .select({ name: projectTable.name })
-      .from(projectTable)
-      .where(
-        and(
-          eq(projectTable.workspaceId, targetWorkspaceId),
-          ne(projectTable.id, id),
-          sql`lower(${projectTable.slug}) = lower(${existingProject.slug})`,
-        ),
-      )
-      .limit(1);
+    const keyConflict = await findProjectKeyConflict(
+      tx,
+      targetWorkspaceId,
+      existingProject.slug,
+      { excludeProjectId: id },
+    );
 
     if (keyConflict) {
       throw new HTTPException(409, {
@@ -104,6 +94,29 @@ async function moveProject(
           "Remove task relationships to other projects before moving this project.",
       });
 
+    // Read both tables in one snapshot so a copy entering the effects table
+    // stays visible. Also check the destination before re-scoping assignments.
+    const pendingLabelDeletion = await tx.execute(sql`
+      SELECT 1 FROM ${taskTable} task
+      JOIN ${labelDeletionTable} pending ON pending.task_id = task.id
+      WHERE task.project_id = ${id} AND pending.workspace_id = ${sourceWorkspaceId}
+      UNION ALL
+      SELECT 1 FROM ${taskTable} task
+      JOIN ${labelTable} copy ON copy.task_id = task.id
+      JOIN ${labelTable} root ON root.name = copy.name
+        AND root.task_id IS NULL AND root.deletion_started_at IS NOT NULL
+      WHERE task.project_id = ${id}
+        AND (root.workspace_id = ${targetWorkspaceId}
+          OR (root.workspace_id = ${sourceWorkspaceId}
+            AND copy.workspace_id = root.workspace_id
+            AND copy.created_at <= root.deletion_started_at))
+      LIMIT 1
+    `);
+    if (pendingLabelDeletion.rows.length)
+      throw new HTTPException(409, {
+        message: "Finish deleting matching labels before moving this project.",
+      });
+
     // These rows point at both the project and a notification rule via
     // composite foreign keys carrying workspace_id. Updating the project's
     // workspace cascades into them and then violates the rule-side key,
@@ -119,6 +132,39 @@ async function moveProject(
           ),
         ),
       );
+
+    await tx
+      .delete(workspaceMemberProjectTable)
+      .where(eq(workspaceMemberProjectTable.projectId, id));
+
+    const [{ maxPosition } = { maxPosition: null }] = await tx
+      .select({ maxPosition: max(projectTable.position) })
+      .from(projectTable)
+      .where(eq(projectTable.workspaceId, targetWorkspaceId));
+    const appendedPosition = maxPosition === null ? 0 : maxPosition + 1;
+
+    const [movedProject] = await tx
+      .update(projectTable)
+      .set({ workspaceId: targetWorkspaceId, position: appendedPosition })
+      .where(
+        and(
+          eq(projectTable.id, id),
+          eq(projectTable.workspaceId, sourceWorkspaceId),
+        ),
+      )
+      .returning();
+
+    if (!movedProject) {
+      throw new HTTPException(409, {
+        message: "Project was moved to another workspace, please try again",
+      });
+    }
+
+    await grantProjectToRestrictedMember(tx, {
+      workspaceId: targetWorkspaceId,
+      userId: currentUserId,
+      projectId: id,
+    });
 
     const tasks = await tx
       .select({
@@ -148,7 +194,11 @@ async function moveProject(
           ),
         );
 
-      const memberIds = new Set(targetMembers.map((member) => member.userId));
+      const memberIds = await filterUsersWithProjectAccess(
+        targetMembers.map((member) => member.userId),
+        id,
+        tx,
+      );
       // Kept as rows rather than a count: each one needs an activity row
       // afterwards, keyed by task id.
       unassigned = tasks.filter(
@@ -172,34 +222,6 @@ async function moveProject(
             ),
           );
       }
-    }
-
-    // The source position means nothing in the target's ordering, and keeping
-    // it would collide with whichever project already holds that slot. Append
-    // instead, matching where `createProject` puts a new project.
-    const [{ maxPosition } = { maxPosition: null }] = await tx
-      .select({ maxPosition: max(projectTable.position) })
-      .from(projectTable)
-      .where(eq(projectTable.workspaceId, targetWorkspaceId));
-
-    const [movedProject] = await tx
-      .update(projectTable)
-      .set({
-        workspaceId: targetWorkspaceId,
-        position: maxPosition === null ? 0 : maxPosition + 1,
-      })
-      .where(
-        and(
-          eq(projectTable.id, id),
-          eq(projectTable.workspaceId, sourceWorkspaceId),
-        ),
-      )
-      .returning();
-
-    if (!movedProject) {
-      throw new HTTPException(409, {
-        message: "Project was moved to another workspace, please try again",
-      });
     }
 
     // Older task moves could leave links owned by a different project.
@@ -262,6 +284,15 @@ async function moveProject(
   });
 
   await closeProjectConnections(id);
+
+  await publishEvent("integration.sync_labels_changed", { projectId: id });
+  await publishEvent("project.updated", { projectId: id });
+  await publishEvent("project.moved", {
+    projectId: id,
+    fromWorkspaceId: sourceWorkspaceId,
+    toWorkspaceId: targetWorkspaceId,
+    userId: currentUserId,
+  });
 
   if (unassignedTasks.length > 0) {
     await publishEvent("task.bulk_unassigned", {

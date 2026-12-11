@@ -4,6 +4,7 @@ import type { TelegramIntegration } from "./get-telegram-integration";
 
 export type CreateTelegramIntegrationRequest = {
   botToken: string;
+  serverUrl?: string;
   chatId: string;
   threadId?: number;
   chatLabel?: string;
@@ -34,7 +35,7 @@ async function createTelegramIntegration(
   );
 
   if (!response.ok) {
-    throw new HttpError(response.status, await response.text());
+    throw await HttpError.fromResponse(response);
   }
 
   return (await response.json()) as TelegramIntegration;

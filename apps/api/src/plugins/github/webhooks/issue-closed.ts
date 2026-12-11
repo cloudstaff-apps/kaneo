@@ -1,4 +1,5 @@
 import { issueEditScope } from "../utils/deferred-issue-edit";
+import { isStateSyncPaused } from "../../sync/state-sync-paused";
 import { deferIssueEdit } from "../services/deferred-issue-edits";
 import type { GitHubConfig } from "../config";
 import { getVerifiedInstallationOctokit } from "../utils/github-app";
@@ -84,6 +85,8 @@ export async function handleIssueClosed(payload: IssueClosedPayload) {
               return;
             }
 
+            if (isStateSyncPaused(task.status)) return;
+
             const existingMetadata = parseLinkMetadata<
               Record<string, unknown> & { lastSync?: { state?: SyncStamp } }
             >(externalLink.metadata, {
@@ -116,31 +119,34 @@ export async function handleIssueClosed(payload: IssueClosedPayload) {
             const targetStatus = await resolveTargetStatus(
               task.projectId,
               "issue_closed",
-              "done",
+              null,
               db,
             );
 
-            const statusResult = await updateTaskStatus(
-              task.id,
-              targetStatus,
-              db,
-            );
-            if (
-              statusResult.applied &&
-              statusResult.before.status !== statusResult.after.status
-            ) {
-              afterCommit(() =>
-                publishEvent("task.status_changed", {
-                  taskId: statusResult.after.id,
-                  projectId: statusResult.after.projectId,
-                  userId: null,
-                  oldStatus: statusResult.before.status,
-                  newStatus: statusResult.after.status,
-                  title: statusResult.after.title,
-                  assigneeId: statusResult.after.userId,
-                  type: "status_changed",
-                }),
+            if (targetStatus) {
+              const statusResult = await updateTaskStatus(
+                task.id,
+                targetStatus,
+                db,
               );
+              if (
+                statusResult.applied &&
+                statusResult.before.status !== statusResult.after.status
+              ) {
+                afterCommit(() =>
+                  publishEvent("task.status_changed", {
+                    workspaceId: integration.project?.workspaceId,
+                    taskId: statusResult.after.id,
+                    projectId: statusResult.after.projectId,
+                    userId: null,
+                    oldStatus: statusResult.before.status,
+                    newStatus: statusResult.after.status,
+                    title: statusResult.after.title,
+                    assigneeId: statusResult.after.userId,
+                    type: "status_changed",
+                  }),
+                );
+              }
             }
 
             await updateExternalLink(

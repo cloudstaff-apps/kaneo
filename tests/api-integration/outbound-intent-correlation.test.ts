@@ -55,6 +55,7 @@ it.each([
     const response = new Promise<void>((resolve) => {
       release = resolve;
     });
+    const dispatched = Promise.withResolvers<void>();
     let remote = "A";
     const outbound = syncLatestTaskValue(
       task.id,
@@ -64,11 +65,14 @@ it.each([
       "A",
       async (value) => {
         remote = value;
+        dispatched.resolve();
         await response;
         return "2026-09-30T00:00:01Z";
       },
       async () => remote,
     );
+    // A pending intent is persisted before the provider write begins.
+    await dispatched.promise;
     await vi.waitFor(async () => {
       const current = await db.query.externalLinkTable.findFirst({
         where: eq(schema.externalLinkTable.id, link.id),
@@ -164,16 +168,21 @@ it("stops correction when a disconnect races the post-response task read", async
       url: "https://provider.example/1",
     })
     .returning();
+  let responseReceived = false;
   const findTask = db.query.taskTable.findFirst.bind(db.query.taskTable);
   const read = vi
     .spyOn(db.query.taskTable, "findFirst")
     .mockImplementation(async (options) => {
-      await db
-        .delete(schema.externalLinkTable)
-        .where(eq(schema.externalLinkTable.id, link.id));
+      if (responseReceived)
+        await db
+          .delete(schema.externalLinkTable)
+          .where(eq(schema.externalLinkTable.id, link.id));
       return findTask(options);
     });
-  const write = vi.fn(async () => "2026-09-30T00:00:01Z");
+  const write = vi.fn(async () => {
+    responseReceived = true;
+    return "2026-09-30T00:00:01Z";
+  });
   try {
     await syncLatestTaskValue(task.id, project.id, link, "title", "A", write);
     expect(write).toHaveBeenCalledTimes(1);

@@ -41,11 +41,7 @@ describe("board moves", () => {
       "keep b",
       "keep a",
     ]);
-    expect(moved.tasks).toEqual([
-      { id: "hidden", position: 0 },
-      { id: "b", position: 1 },
-      { id: "a", position: 2 },
-    ]);
+    expect(moved.tasks).toEqual([{ id: "a", position: 3 }]);
     expect(original.columns[0].tasks[0].id).toBe("a");
   });
 
@@ -72,6 +68,15 @@ describe("board moves", () => {
   it("updates only the moved task on a board sorted by task number", () => {
     expect(moveBoardTask(board(), "a", "doing", true)?.tasks).toEqual([
       { id: "a", position: 1, status: "doing" },
+    ]);
+  });
+
+  it("can insert before a cross-column target for a visual drag preview", () => {
+    const moved = moveBoardTask(board(), "a", "c", false, false)!;
+
+    expect(moved.project.columns[1].tasks.map((task) => task.id)).toEqual([
+      "a",
+      "c",
     ]);
   });
 });

@@ -59,9 +59,17 @@ describe("API integration: shared MCP OAuth state", () => {
       createdAt: new Date(),
       updatedAt: new Date(),
     });
+    const sessionId = randomUUID();
+    await db.insert(schema.sessionTable).values({
+      id: sessionId,
+      token: randomUUID(),
+      userId,
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    });
     const code = await secondReplica.createAuthCode({
       clientId: client.clientId,
       userId,
+      sessionId,
       redirectUri,
       codeChallenge,
     });
@@ -102,13 +110,23 @@ describe("API integration: shared MCP OAuth state", () => {
       createdAt: new Date(),
       updatedAt: new Date(),
     });
+    const sessionId = randomUUID();
+    await db.insert(schema.sessionTable).values({
+      id: sessionId,
+      token: randomUUID(),
+      userId,
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    });
     const code = await oauth.createAuthCode({
       clientId: client.clientId,
       userId,
+      sessionId,
       redirectUri,
       codeChallenge,
     });
-    await oauth.exchangeCode(code, client.clientId, verifier, redirectUri);
+    await expect(
+      oauth.exchangeCode(code, client.clientId, verifier, redirectUri),
+    ).resolves.toMatchObject({ expiresIn: 30 * 24 * 60 * 60 });
     expect(await daysLeft()).toBeGreaterThan(365);
   });
 });

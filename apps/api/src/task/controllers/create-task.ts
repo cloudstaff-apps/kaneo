@@ -8,14 +8,21 @@ import {
   customFieldDefinitionTable,
   customFieldValueTable,
   taskTable,
-  projectTable,
   userTable,
 } from "../../database/schema";
+import createActivities from "../../activity/controllers/create-activities";
+import {
+  findNewHiddenPicks,
+  isChoiceType,
+  readHiddenOptions,
+  readOptions,
+} from "../../custom-field/choice-options";
 import { publishEvent } from "../../events";
 import {
   assertAssignableUser,
   getProjectWorkspaceId,
 } from "../../utils/assert-assignable-user";
+import type { TaskRecurrence } from "../recurrence/schema";
 import {
   assertRequiredCustomFields,
   assertValidTaskStatus,
@@ -55,6 +62,7 @@ async function createTask({
   dueDate,
   description,
   priority,
+  recurrence,
   customFields,
   draftAssetIds,
 }: {
@@ -67,6 +75,7 @@ async function createTask({
   dueDate?: Date;
   description?: string;
   priority?: string;
+  recurrence?: TaskRecurrence;
   customFields?: CustomFieldInput[];
   draftAssetIds?: string[];
 }) {
@@ -82,6 +91,20 @@ async function createTask({
     .select()
     .from(customFieldDefinitionTable)
     .where(eq(customFieldDefinitionTable.projectId, projectId));
+
+  for (const input of normalizedCustomFields ?? []) {
+    const field = allFields.find((candidate) => candidate.id === input.fieldId);
+    if (!field || !isChoiceType(field.type)) continue;
+    const hidden = readHiddenOptions(
+      field.hiddenOptions,
+      readOptions(field.options),
+    );
+    if (findNewHiddenPicks(input.value, null, field.type, hidden).length > 0) {
+      throw new HTTPException(400, {
+        message: `Custom field "${field.name}" has a hidden option selected.`,
+      });
+    }
+  }
 
   const mergedCustomFields: CustomFieldInput[] = normalizedCustomFields ?? [];
   const providedFieldIds = new Set(mergedCustomFields.map((f) => f.fieldId));
@@ -116,6 +139,7 @@ async function createTask({
     await assertAssignableUser(
       normalizedUserId,
       await getProjectWorkspaceId(projectId),
+      projectId,
     );
 
     [assignee] = await db
@@ -130,9 +154,15 @@ async function createTask({
       eq(columnTable.slug, resolvedStatus),
     ),
   });
+  // A rule would never fire on a task that starts out completed.
+  if (recurrence && column?.isFinal)
+    throw new HTTPException(400, {
+      message: "Create the task in an open column to make it repeat",
+    });
 
-  const createdTask = await db.transaction(async (tx) => {
+  const { createdTask, workspaceId } = await db.transaction(async (tx) => {
     const taskNumber = await claimTaskNumber(projectId, tx);
+    const workspaceId = await getProjectWorkspaceId(projectId, tx);
     const nextPosition = await nextTaskPosition(
       tx,
       projectId,
@@ -152,6 +182,7 @@ async function createTask({
         dueDate: dueDate || null,
         description: description || "",
         priority: resolvedPriority,
+        recurrence: recurrence ?? null,
         number: taskNumber,
         position: nextPosition,
       })
@@ -163,19 +194,12 @@ async function createTask({
         referenced.has(id),
       );
       if (ids.length) {
-        // claimTaskNumber already holds the project row lock in this transaction.
-        const project = await tx.query.projectTable.findFirst({
-          columns: { workspaceId: true },
-          where: eq(projectTable.id, projectId),
-        });
-        if (!project)
-          throw new HTTPException(404, { message: "Project not found" });
         const claimed = await tx
           .update(assetTable)
           .set({
             taskId: task.id,
             surface: "description",
-            workspaceId: project.workspaceId,
+            workspaceId,
           })
           .where(
             and(
@@ -205,7 +229,22 @@ async function createTask({
       );
     }
 
-    return task;
+    if (task && currentUserId) {
+      await createActivities(
+        [
+          {
+            taskId: task.id,
+            type: "created",
+            userId: currentUserId,
+            content: null,
+            eventData: {},
+          },
+        ],
+        tx,
+      );
+    }
+
+    return { createdTask: task, workspaceId };
   });
 
   if (!createdTask) {
@@ -216,6 +255,7 @@ async function createTask({
 
   await publishEvent("task.created", {
     ...createdTask,
+    workspaceId,
     taskId: createdTask.id,
     userId: createdTask.userId ?? "",
     currentUserId: currentUserId,

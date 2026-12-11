@@ -1,3 +1,5 @@
+import { dispatchIssueWrite } from "../../sync/dispatch-issue-write";
+import { canSyncTask } from "../../sync/eligibility";
 import { deferTaskSync } from "./defer-issue-edit";
 import { randomUUID } from "node:crypto";
 import db from "../../../database";
@@ -14,6 +16,8 @@ import {
 } from "./integration-task-scope";
 import { findExternalLinksByTask, updateExternalLink } from "./link-manager";
 import { isTaskInFinalState } from "./task-service";
+import { isStateSyncPaused } from "../../sync/state-sync-paused";
+import { reconcileIssueState } from "./reconcile-issue-state";
 
 // Provider requests may complete out of order across API instances. Every late
 // completion repairs the provider using the current, still-linked task value.
@@ -57,11 +61,46 @@ export async function syncLatestTaskValue(
         });
       return;
     }
+    if (
+      !(await canSyncTask(
+        taskId,
+        link.integrationId ?? "",
+        undefined,
+        identity?.config,
+      ))
+    )
+      return;
     return binding;
+  };
+  // Archived tasks send no state, even for retried initialization or repairs.
+  // Skipping counts as synchronized so callers such as initialization finish.
+  const statePaused = async () => {
+    if (field !== "state") return false;
+    const task = await db.query.taskTable.findFirst({
+      where: linkedTaskScope(taskId, projectId),
+      columns: { status: true },
+    });
+    return !!task && isStateSyncPaused(task.status);
   };
   for (;;) {
     const binding = await currentBinding();
     if (!binding) return;
+    if (await statePaused()) return true;
+    // Re-closing an already closed GitHub issue resets "not planned" to "completed".
+    if (
+      attempts > 0 &&
+      field === "state" &&
+      readCurrent &&
+      (await readCurrent().catch(() => undefined)) === value
+    ) {
+      if (!binding.integration) return;
+      return reconcileIssueState(
+        { id: link.id, taskId },
+        binding.integration,
+        value,
+        identity,
+      );
+    }
     identity ??= binding.integration
       ? { type: binding.integration.type, config: binding.integration.config }
       : undefined;
@@ -87,7 +126,27 @@ export async function syncLatestTaskValue(
     if (persisted === false || !(await currentBinding())) return;
     let updatedAt: string | undefined;
     try {
-      updatedAt = await write(value);
+      const dispatched = await dispatchIssueWrite(
+        { ...link, taskId },
+        identity?.config,
+        () => write(value),
+        { issueState: field === "state" },
+      );
+      if (!dispatched) {
+        await updateExternalLink(link.id, {
+          outbound: {
+            field,
+            value,
+            intentId,
+            pending: false,
+            cancelled: true,
+            uncertain: false,
+          },
+        });
+        // Dispatch also skips a task archived after the check above.
+        return (await statePaused()) || undefined;
+      }
+      updatedAt = dispatched.value;
       attempts++;
     } catch (error) {
       const status =
@@ -155,7 +214,7 @@ export async function syncLatestTaskValue(
           identity,
         )) === true
       )
-        return;
+        return true;
     }
     const task = await db.query.taskTable.findFirst({
       where: linkedTaskScope(taskId, projectId),
@@ -176,7 +235,7 @@ export async function syncLatestTaskValue(
         : field === "title"
           ? task.title
           : task.description || "";
-    if (current === value) return;
+    if (current === value) return true;
     if (attempts >= 3) {
       if (binding.integration)
         await deferTaskSync({ id: link.id, taskId }, binding.integration, [

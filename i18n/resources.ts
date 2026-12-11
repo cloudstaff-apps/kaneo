@@ -2,6 +2,7 @@ export const supportedLocales = [
   "az-AZ",
   "mk-MK",
   "nl-NL",
+  "da-DK",
   "de-DE",
   "el-GR",
   "en-US",
@@ -19,6 +20,7 @@ export const supportedLocales = [
   "uk-UA",
   "vi-VN",
   "zh-CN",
+  "zh-TW",
 ] as const;
 
 export type AppLocale = (typeof supportedLocales)[number];
@@ -33,6 +35,8 @@ export async function loadLocale(locale: AppLocale): Promise<object> {
   switch (locale) {
     case "az-AZ":
       return (await import("./az-AZ.json")).default;
+    case "da-DK":
+      return (await import("./da-DK.json")).default;
     case "de-DE":
       return (await import("./de-DE.json")).default;
     case "el-GR":
@@ -71,5 +75,7 @@ export async function loadLocale(locale: AppLocale): Promise<object> {
       return (await import("./vi-VN.json")).default;
     case "zh-CN":
       return (await import("./zh-CN.json")).default;
+    case "zh-TW":
+      return (await import("./zh-TW.json")).default;
   }
 }

@@ -65,24 +65,4 @@ export function parseDuration(input: string): number | null {
   return rounded > 0 && rounded <= MAX_DURATION_SECONDS ? rounded : null;
 }
 
-/** Formats seconds as compact shorthand: "2h", "30m", "1h 30m". */
-export function formatDuration(seconds: number | null | undefined): string {
-  if (!seconds || seconds <= 0) return "0m";
-
-  const totalMinutes = Math.round(seconds / SECONDS_PER_MINUTE);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-
-  if (hours && minutes) return `${hours}h ${minutes}m`;
-  if (hours) return `${hours}h`;
-  return `${minutes}m`;
-}
-
-/** Sums the stored durations of a task's entries, ignoring running ones. */
-export function totalLoggedSeconds(
-  entries: readonly { duration: number | null }[],
-): number {
-  return entries.reduce((total, entry) => total + (entry.duration ?? 0), 0);
-}
-
 export { MAX_DURATION_SECONDS };

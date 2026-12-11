@@ -34,12 +34,17 @@ import {
   workspaceTableRelations,
   workspaceUserTableRelations,
 } from "./relations";
-import { resolveDatabaseConnectionString } from "./resolve-database-url";
+import { resolveDatabaseConfig } from "./resolve-database-url";
 import {
   dataMigrationTable,
   storageCleanupTable,
   accountTable,
   activityTable,
+  adminAuditLogTable,
+  instanceRoleTable,
+  instanceSettingsTable,
+  instanceWebhookTable,
+  instanceWebhookDeliveryTable,
   apikeyTable,
   assetTable,
   billingEventTable,
@@ -52,13 +57,18 @@ import {
   deviceCodeTable,
   externalLinkTable,
   githubImportTable,
+  tangledIntegrationStateTable,
+  tangledTaskOwnershipTable,
   githubIntegrationTable,
+  importRunTable,
   integrationTable,
   invitationTable,
   jobLeaseTable,
+  labelDeletionTable,
   labelTable,
   mcpOauthStateTable,
   notificationTable,
+  pluginStorageTable,
   projectTable,
   sessionTable,
   taskRelationTable,
@@ -76,7 +86,10 @@ import {
   verificationTable,
   workflowRuleTable,
   workspaceBillingTable,
+  workspacePluginTable,
   workspaceRoleTable,
+  workspaceMemberAccessTable,
+  workspaceMemberProjectTable,
   workspaceTable,
   workspaceUserTable,
 } from "./schema";
@@ -87,6 +100,11 @@ export const schema = {
   dataMigrationTable,
   storageCleanupTable,
   accountTable,
+  adminAuditLogTable,
+  instanceRoleTable,
+  instanceSettingsTable,
+  instanceWebhookTable,
+  instanceWebhookDeliveryTable,
   assetTable,
   activityTable,
   apikeyTable,
@@ -100,12 +118,17 @@ export const schema = {
   externalLinkTable,
   githubIntegrationTable,
   githubImportTable,
+  tangledIntegrationStateTable,
+  tangledTaskOwnershipTable,
+  importRunTable,
   integrationTable,
   invitationTable,
   jobLeaseTable,
+  labelDeletionTable,
   labelTable,
   mcpOauthStateTable,
   notificationTable,
+  pluginStorageTable,
   projectTable,
   sessionTable,
   taskRelationTable,
@@ -122,7 +145,10 @@ export const schema = {
   userNotificationWorkspaceRuleTable,
   verificationTable,
   workflowRuleTable,
+  workspacePluginTable,
   workspaceRoleTable,
+  workspaceMemberAccessTable,
+  workspaceMemberProjectTable,
   workspaceTable,
   workspaceUserTable,
   accountTableRelations,
@@ -167,13 +193,14 @@ let dbInstance: DatabaseInstance | undefined;
 
 export function getDatabasePool(): Pool {
   if (!pool) {
+    const config = resolveDatabaseConfig();
     pool = new Pool({
-      connectionString: resolveDatabaseConnectionString(),
+      connectionString: config.connectionString,
       // Fail fast when Railway's internal network is slow rather than hanging
       // indefinitely and blocking every API request.
       connectionTimeoutMillis: 5_000,
       idleTimeoutMillis: 30_000,
-      max: 10,
+      max: config.poolMax,
     });
   }
 

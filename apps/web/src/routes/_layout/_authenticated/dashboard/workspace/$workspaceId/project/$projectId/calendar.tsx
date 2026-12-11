@@ -3,16 +3,28 @@ import { addMonths, startOfMonth, subMonths } from "date-fns";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import CalendarToolbar from "@/components/calendar/calendar-toolbar";
+import MonthAgenda from "@/components/calendar/month-agenda";
 import MonthGrid from "@/components/calendar/month-grid";
 import { buildMonthWeeks } from "@/components/calendar/month-grid-model";
+import { moveCalendarTask } from "@/components/calendar/move-calendar-task";
 import ProjectLayout from "@/components/common/project-layout";
 import PageTitle from "@/components/page-title";
+import { CalendarDisplayOptions } from "@/components/project/display/calendar-display-options";
+import { DisplaySection } from "@/components/project/display/display-section";
+import { WeekStartControl } from "@/components/project/display/week-start-control";
+import { ActiveFiltersBar } from "@/components/project/task-filters/active-filters-bar";
+import { ProjectToolbar } from "@/components/project/toolbar/project-toolbar";
+import { TaskCount } from "@/components/project/toolbar/task-count";
+import { useProjectTaskView } from "@/components/project/toolbar/use-project-task-view";
+import { LayoutSwitch } from "@/components/project/views/layout-switch";
 import TaskDetailsSheet from "@/components/task/task-details-sheet";
-import { shortcuts } from "@/constants/shortcuts";
+import { useUpdateTask } from "@/hooks/mutations/task/use-update-task";
+import useGetProjectTaskRelations from "@/hooks/queries/task-relation/use-get-project-task-relations";
 import { useGetTasks } from "@/hooks/queries/task/use-get-tasks";
-import { useRegisterShortcuts } from "@/hooks/use-keyboard-shortcuts";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { toScheduledTasks } from "@/lib/task-schedule";
+import { useWorkspacePermission } from "@/hooks/use-workspace-permission";
+import { toCalendarTasks } from "@/lib/calendar-tasks";
+import { toast } from "@/lib/toast";
 import { useUserPreferencesStore } from "@/store/user-preferences";
 
 type CalendarSearchParams = {
@@ -28,25 +40,85 @@ export const Route = createFileRoute(
   }),
 });
 
-// Lanes are capped so a busy week cannot push a row taller than the viewport;
-// anything past the cap surfaces as a per-day overflow hint.
+// By default lanes are capped. The user can expand weeks to fit all tasks;
+// phones continue to use the agenda list instead of the grid.
 const MAX_LANES_DESKTOP = 3;
-const MAX_LANES_MOBILE = 2;
+const NO_RELATIONS = [] as const;
 
 function RouteComponent() {
   const { t } = useTranslation();
   const { projectId, workspaceId } = Route.useParams();
   const { taskId } = Route.useSearch();
   const navigate = useNavigate();
-  const { data: project, isLoading, isError } = useGetTasks(projectId);
+  const {
+    data: project,
+    isLoading,
+    isError,
+    fetchStatus,
+  } = useGetTasks(projectId);
+  const {
+    data: relationData,
+    isLoading: relationsLoading,
+    isError: relationsError,
+  } = useGetProjectTaskRelations(projectId);
+  const relations = relationsError
+    ? NO_RELATIONS
+    : (relationData ?? NO_RELATIONS);
   const weekStartsOn = useUserPreferencesStore((state) => state.weekStartsOn);
-  const setViewMode = useUserPreferencesStore((state) => state.setViewMode);
+  const wrapTaskTitles = useUserPreferencesStore(
+    (state) => state.calendarWrapTaskTitles,
+  );
+  const showAllTasks = useUserPreferencesStore(
+    (state) => state.calendarShowAllTasks,
+  );
   const isMobile = useIsMobile();
+  const { mutateAsync: updateTask, isPending } = useUpdateTask();
+  const { canUpdateTasks, workspace } = useWorkspacePermission();
+  const canMoveTask =
+    workspace?.id === workspaceId &&
+    canUpdateTasks() &&
+    !relationsError &&
+    !isPending &&
+    fetchStatus === "idle";
+  const view = useProjectTaskView({
+    project,
+    projectId,
+    workspaceId,
+    scope: "schedule",
+  });
   const [visibleMonth, setVisibleMonth] = useState(() =>
     startOfMonth(new Date()),
   );
 
-  const scheduledTasks = useMemo(() => toScheduledTasks(project), [project]);
+  const allScheduledTasks = useMemo(
+    () => toCalendarTasks(project, relations),
+    [project, relations],
+  );
+  const scheduledTasks = useMemo(
+    () => toCalendarTasks(project, relations, view.filters.filteredProject),
+    [project, view.filters.filteredProject, relations],
+  );
+
+  const handleMoveTask = useCallback(
+    async (taskId: string, grabbedDay: Date, targetDay: Date) => {
+      if (!canMoveTask) return;
+      const task = scheduledTasks.find((item) => item.id === taskId);
+      if (!task || task.hasSubtasks) return;
+      const changes = moveCalendarTask(task, grabbedDay, targetDay);
+      if (!changes) return;
+
+      try {
+        await updateTask({ taskId, changes });
+      } catch (error) {
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : t("tasks:gantt.updateDatesError"),
+        );
+      }
+    },
+    [canMoveTask, scheduledTasks, updateTask, t],
+  );
 
   const weeks = useMemo(
     () => buildMonthWeeks(visibleMonth, weekStartsOn),
@@ -76,49 +148,54 @@ function RouteComponent() {
     navigate({ to: ".", search: {}, replace: true });
   }, [navigate]);
 
-  useRegisterShortcuts({
-    sequentialShortcuts: {
-      [shortcuts.view.prefix]: {
-        [shortcuts.view.board]: () => {
-          setViewMode("board");
-          navigate({
-            to: "/dashboard/workspace/$workspaceId/project/$projectId/board",
-            params: { workspaceId, projectId },
-          });
-        },
-        [shortcuts.view.list]: () => {
-          setViewMode("list");
-          navigate({
-            to: "/dashboard/workspace/$workspaceId/project/$projectId/board",
-            params: { workspaceId, projectId },
-          });
-        },
-        [shortcuts.view.backlog]: () => {
-          navigate({
-            to: "/dashboard/workspace/$workspaceId/project/$projectId/backlog",
-            params: { workspaceId, projectId },
-          });
-        },
-        [shortcuts.view.gantt]: () => {
-          navigate({
-            to: "/dashboard/workspace/$workspaceId/project/$projectId/gantt",
-            params: { workspaceId, projectId },
-          });
-        },
-        [shortcuts.view.calendar]: () => {},
-      },
-    },
-  });
-
   return (
     <ProjectLayout
       projectId={projectId}
       workspaceId={workspaceId}
       activeView="calendar"
+      toolbar={
+        <ProjectToolbar
+          view={view}
+          display={
+            <>
+              <DisplaySection>
+                <LayoutSwitch
+                  workspaceId={workspaceId}
+                  projectId={projectId}
+                  currentRoute="calendar"
+                  currentView="calendar"
+                />
+              </DisplaySection>
+              <DisplaySection>
+                <WeekStartControl />
+              </DisplaySection>
+              <DisplaySection>
+                <CalendarDisplayOptions />
+              </DisplaySection>
+            </>
+          }
+        />
+      }
+      summary={
+        <TaskCount
+          shown={scheduledTasks.length}
+          total={allScheduledTasks.length}
+        />
+      }
+      filterBar={
+        <ActiveFiltersBar
+          subjects={view.subjects}
+          onClear={view.filters.clearFilters}
+          customFieldValues={view.filters.customFieldValues}
+        />
+      }
     >
       <PageTitle
-        title={t("tasks:calendar.pageTitle", { name: project?.name })}
-        hideAppName
+        title={
+          project
+            ? t("tasks:calendar.pageTitle", { name: project.name })
+            : undefined
+        }
       />
       <div className="flex h-full min-h-0 flex-col bg-background">
         <CalendarToolbar
@@ -128,7 +205,7 @@ function RouteComponent() {
           onToday={handleToday}
         />
 
-        {isLoading ? (
+        {isLoading || relationsLoading ? (
           <div className="border-b border-border/80 px-4 py-3 text-center">
             <p className="text-sm text-muted-foreground">
               {t("common:empty.loading")}
@@ -140,7 +217,7 @@ function RouteComponent() {
               {t("tasks:calendar.loadError")}
             </p>
           </div>
-        ) : scheduledTasks.length === 0 ? (
+        ) : allScheduledTasks.length === 0 ? (
           <div className="border-b border-border/80 px-4 py-3 text-center">
             <p className="text-sm font-semibold text-foreground">
               {t("tasks:calendar.noTasks")}
@@ -149,16 +226,39 @@ function RouteComponent() {
               {t("tasks:calendar.noTasksSubtitle")}
             </p>
           </div>
+        ) : scheduledTasks.length === 0 ? (
+          <div className="border-b border-border/80 px-4 py-3 text-center">
+            <p className="text-sm text-muted-foreground">
+              {t("tasks:filterBar.noMatches")}
+            </p>
+          </div>
         ) : null}
 
-        <MonthGrid
-          weeks={weeks}
-          tasks={scheduledTasks}
-          visibleMonth={visibleMonth}
-          maxLanes={isMobile ? MAX_LANES_MOBILE : MAX_LANES_DESKTOP}
-          projectSlug={project?.slug}
-          onOpenTask={handleOpenTask}
-        />
+        {!isLoading &&
+          !relationsLoading &&
+          !isError &&
+          (isMobile ? (
+            scheduledTasks.length > 0 && (
+              <MonthAgenda
+                tasks={scheduledTasks}
+                visibleMonth={visibleMonth}
+                projectSlug={project?.slug}
+                onOpenTask={handleOpenTask}
+              />
+            )
+          ) : (
+            <MonthGrid
+              weeks={weeks}
+              tasks={scheduledTasks}
+              visibleMonth={visibleMonth}
+              maxLanes={MAX_LANES_DESKTOP}
+              wrapTaskTitles={wrapTaskTitles}
+              showAllTasks={showAllTasks}
+              projectSlug={project?.slug}
+              onOpenTask={handleOpenTask}
+              onMoveTask={canMoveTask ? handleMoveTask : undefined}
+            />
+          ))}
 
         <TaskDetailsSheet
           taskId={taskId}

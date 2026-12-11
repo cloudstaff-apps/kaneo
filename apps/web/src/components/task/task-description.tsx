@@ -1,8 +1,12 @@
+import { useSlashMenuFlip } from "@/components/editor/use-slash-menu-flip";
+import { ShortcutKeys } from "@/components/shortcuts/shortcut-keys";
 import {
   richTextCommands,
   type SlashCommand,
   type SlashRange,
 } from "@/components/editor/slash-commands";
+import { BubbleLinkEditor } from "@/components/editor/bubble-link-editor";
+import { selectionStartAnchor } from "@/components/editor/selection-start-anchor";
 import { TableToolbar } from "@/components/editor/table-toolbar";
 import { createEditorExtensions } from "@/components/editor/extensions";
 import { insertUploadedAsset as insertEditorAsset } from "@/components/editor/insert-uploaded-asset";
@@ -29,6 +33,7 @@ import {
   Strikethrough,
   Table2,
   Underline as UnderlineIcon,
+  ImageUpIcon,
 } from "lucide-react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import {
@@ -42,6 +47,9 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { KaneoMention } from "@kaneo/editor";
+import type { MentionMember } from "./extensions/mention-list";
+import { MentionSuggestion } from "./extensions/mention-suggestion";
 import { AuthContext } from "@/components/providers/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogPopup } from "@/components/ui/dialog";
@@ -56,17 +64,15 @@ import {
 } from "@/components/ui/menu";
 import { useUpdateTaskDescription } from "@/hooks/mutations/task/use-update-task-description";
 import useGetTask from "@/hooks/queries/task/use-get-task";
+import useActiveWorkspace from "@/hooks/queries/workspace/use-active-workspace";
+import { useGetActiveWorkspaceUsers } from "@/hooks/queries/workspace-users/use-get-active-workspace-users";
+import useGetProjectMembers from "@/hooks/queries/workspace-users/use-get-project-members";
 import { useWorkspacePermission } from "@/hooks/use-workspace-permission";
 import { cn } from "@/lib/cn";
 import { descriptionSaveQueue } from "@/lib/description-save-queue";
-import {
-  extractIssueKeyFromUrl,
-  extractTaskIdFromUrl,
-  isYouTubeUrl,
-  normalizeUrl,
-} from "@/lib/editor-url-utils";
+import { isYouTubeUrl, normalizeUrl } from "@/lib/editor-url-utils";
 import { isInCodeBlockLanguagePicker } from "@/lib/is-in-codeblock-language-picker";
-import { pasteMarkdown } from "@/lib/paste-markdown";
+import { pasteEditorContent } from "@/components/editor/paste-editor-content";
 import { toast } from "@/lib/toast";
 import { uploadTaskImage } from "@/lib/upload-task-image";
 import { ResizableImage } from "./extensions/resizable-image";
@@ -90,14 +96,13 @@ type SlashMenuState = {
   query: string;
   top: number;
   left: number;
+  caretTop: number;
+  caretBottom: number;
   selectedIndex: number;
 };
 
 function formatMarkdown(markdown: string) {
-  return markdown
-    .replace(/\r\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .replace(/\n{2,}$/g, "\n");
+  return markdown.replace(/\r\n/g, "\n");
 }
 
 function resetUndoHistory(editor: Editor) {
@@ -184,6 +189,37 @@ export default function TaskDescription({ taskId }: TaskDescriptionProps) {
   const { t } = useTranslation();
   const { data: task } = useGetTask(taskId);
   const { mutateAsync: updateTaskDescription } = useUpdateTaskDescription();
+  // Mention members, mirroring CommentEditor: project members when the task
+  // belongs to a project, workspace users otherwise. Kept in a ref so the
+  // suggestion plugin always reads the latest list without recreating the
+  // editor. Without these the description editor has no kaneoMention node,
+  // so stored <kaneo-mention> tags are dropped on hydration (#2322).
+  const { data: activeWorkspace } = useActiveWorkspace();
+  const projectId = task?.projectId ?? "";
+  const mentionWorkspaceId = activeWorkspace?.id ?? "";
+  const { data: workspaceUsers } = useGetActiveWorkspaceUsers(
+    projectId ? "" : mentionWorkspaceId,
+  );
+  const { data: projectMembers } = useGetProjectMembers({
+    workspaceId: mentionWorkspaceId,
+    projectId,
+  });
+  const mentionMembersRef = useRef<MentionMember[]>([]);
+  mentionMembersRef.current = useMemo(
+    () =>
+      projectId
+        ? (projectMembers ?? []).map((member) => ({
+            id: member.id,
+            label: member.name || member.email,
+            image: member.image,
+          }))
+        : (workspaceUsers?.members ?? []).map((member) => ({
+            id: member.userId,
+            label: member.user?.name ?? member.user?.email ?? "",
+            image: member.user?.image ?? null,
+          })),
+    [projectId, projectMembers, workspaceUsers],
+  );
   const { canUpdateTasks } = useWorkspacePermission();
   const ownerId = useContext(AuthContext).user?.id ?? "";
   const savesPaused = useSyncExternalStore(descriptionSaveQueue.subscribe, () =>
@@ -266,13 +302,16 @@ export default function TaskDescription({ taskId }: TaskDescriptionProps) {
       const coords = editorView.coordsAtPos(pos);
       const shellRect = editorShellRef.current?.getBoundingClientRect();
 
+      const caret = { caretTop: coords.top, caretBottom: coords.bottom };
+
       if (!shellRect) {
-        return { top: coords.bottom + 8, left: coords.left };
+        return { top: coords.bottom + 8, left: coords.left, ...caret };
       }
 
       return {
         top: coords.bottom - shellRect.top + 8,
         left: coords.left - shellRect.left,
+        ...caret,
       };
     },
     [],
@@ -338,6 +377,7 @@ export default function TaskDescription({ taskId }: TaskDescriptionProps) {
           uploadedAsset.kind === "image"
             ? t("tasks:detail.editor.upload.imageSuccess")
             : t("tasks:detail.editor.upload.fileSuccess"),
+          { icon: ImageUpIcon },
         );
       } catch (error) {
         toast.dismiss(loadingToast);
@@ -458,6 +498,8 @@ export default function TaskDescription({ taskId }: TaskDescriptionProps) {
     );
   }, []);
 
+  const linkShortcutRef = useRef(() => {});
+  const attachShortcutRef = useRef(() => {});
   const editor = useEditor(
     {
       immediatelyRender: false,
@@ -466,88 +508,49 @@ export default function TaskDescription({ taskId }: TaskDescriptionProps) {
         highlighter: () => shikiHighlighterRef.current,
         resolveLanguage: toShikiLanguage,
         image: ResizableImage,
+        extra: [
+          KaneoMention,
+          MentionSuggestion.configure({
+            getMembers: () => mentionMembersRef.current,
+          }),
+        ],
       }),
       editorProps: {
         attributes: {
           class: "kaneo-tiptap-prose",
         },
         handlePaste: (view, event) => {
-          const pastedFiles = Array.from(event.clipboardData?.files || []);
-          const pastedFile = pastedFiles[0];
-
-          if (pastedFile) {
-            event.preventDefault();
-            void handleAssetFileUpload(pastedFile, editor);
-            return true;
-          }
-
-          const plainText = event.clipboardData?.getData("text/plain") || "";
-          if (editor && pasteMarkdown(editor, event)) return true;
-
-          const pastedText = plainText.trim();
-          if (!pastedText || /\s/.test(pastedText)) return false;
-
-          const url = normalizeUrl(pastedText);
-          if (!url) return false;
-
-          const issueKey = extractIssueKeyFromUrl(url);
-          const taskIdFromUrl = extractTaskIdFromUrl(url);
-          if (issueKey || taskIdFromUrl) {
-            event.preventDefault();
-            view.dispatch(
-              view.state.tr.replaceSelectionWith(
-                view.state.schema.nodes.kaneoIssueLink.create({
-                  url,
-                  issueKey: issueKey || "",
-                  taskId: taskIdFromUrl || "",
-                }),
-              ),
-            );
-            return true;
-          }
-
-          if (!isYouTubeUrl(url)) return false;
-
-          event.preventDefault();
-          const { from } = view.state.selection;
-          const linkMark = view.state.schema.marks.link?.create({ href: url });
-          const linkText = view.state.schema.text(
-            url,
-            linkMark ? [linkMark] : [],
+          return pasteEditorContent(
+            view,
+            event,
+            (file) => void handleAssetFileUpload(file, editor),
+            (url, from) => {
+              const coords = getOverlayPosition(
+                view,
+                view.state.selection.from,
+              );
+              setEmbedComposer({
+                mode: "choice",
+                url,
+                top: coords.top,
+                left: coords.left,
+                linkRange: { from, to: from + url.length },
+              });
+              setEmbedComposerError("");
+            },
           );
-          view.dispatch(
-            view.state.tr
-              .replaceSelectionWith(linkText, false)
-              .scrollIntoView(),
-          );
-          const coords = getOverlayPosition(view, view.state.selection.from);
-
-          setEmbedComposer({
-            mode: "choice",
-            url,
-            top: coords.top,
-            left: coords.left,
-            linkRange: { from, to: from + url.length },
-          });
-          setEmbedComposerError("");
-          return true;
         },
-        handleDrop: (view, event) => {
+        handleDrop: (_view, event) => {
           const droppedFiles = Array.from(event.dataTransfer?.files || []);
-          const droppedFile = droppedFiles[0];
 
-          if (!droppedFile) return false;
+          if (droppedFiles.length === 0) return false;
 
           event.preventDefault();
-          const coordinates = view.posAtCoords({
-            left: event.clientX,
-            top: event.clientY,
-          });
-          const dropRange = coordinates
-            ? { from: coordinates.pos, to: coordinates.pos }
-            : undefined;
-
-          void handleAssetFileUpload(droppedFile, editor, dropRange);
+          // Each upload inserts after the previous one, the same way pasted
+          // files do, so a multi-file drop keeps every file.
+          for (const droppedFile of droppedFiles) {
+            void handleAssetFileUpload(droppedFile, editor);
+          }
           return true;
         },
         handleTextInput: (view, _from, _to, text) => {
@@ -583,12 +586,20 @@ export default function TaskDescription({ taskId }: TaskDescriptionProps) {
           return true;
         },
         handleKeyDown: (view, event) => {
-          if (
-            !(
-              (event.metaKey || event.ctrlKey) &&
-              event.key.toLowerCase() === "a"
-            )
-          ) {
+          const mod = event.metaKey || event.ctrlKey;
+          const key = event.key.toLowerCase();
+          if (mod && !event.altKey && key === "k") {
+            if (event.shiftKey || view.state.selection.empty) return false;
+            event.preventDefault();
+            linkShortcutRef.current();
+            return true;
+          }
+          if (mod && event.shiftKey && !event.altKey && key === "u") {
+            event.preventDefault();
+            attachShortcutRef.current();
+            return true;
+          }
+          if (!(mod && key === "a")) {
             return false;
           }
 
@@ -694,29 +705,23 @@ export default function TaskDescription({ taskId }: TaskDescriptionProps) {
     slashMenuRef.current = slashMenu;
   }, [slashMenu]);
 
-  const setLink = useCallback(
-    (prefilledUrl?: string) => {
-      if (!canEditRef.current || !editor) return;
-      const previousUrl = editor.getAttributes("link").href as
-        | string
-        | undefined;
-      const url = window.prompt(
-        t("tasks:detail.editor.enterUrl"),
-        prefilledUrl || previousUrl || "",
-      );
-      if (url === null) return;
-      if (url.trim() === "") {
-        editor.chain().focus().extendMarkRange("link").unsetLink().run();
-        return;
-      }
-      editor
-        .chain()
-        .focus()
-        .extendMarkRange("link")
-        .setLink({ href: url })
-        .run();
-    },
-    [editor, t],
+  const [isEditingLink, setIsEditingLink] = useState(false);
+
+  const setLink = useCallback(() => {
+    if (!canEditRef.current || !editor) return;
+    setIsEditingLink(true);
+  }, [editor]);
+  linkShortcutRef.current = setLink;
+  attachShortcutRef.current = () => openImagePicker(editor);
+
+  const bubbleAnchor = useCallback(
+    () => (editor ? selectionStartAnchor(editor) : null),
+    [editor],
+  );
+
+  const bubbleOptions = useMemo(
+    () => ({ onHide: () => setIsEditingLink(false) }),
+    [],
   );
 
   const filteredSlashCommands = useMemo(() => {
@@ -728,6 +733,13 @@ export default function TaskDescription({ taskId }: TaskDescriptionProps) {
         command.search.includes(query),
     );
   }, [slashCommands, slashMenu?.query]);
+
+  const slashMenuElRef = useRef<HTMLDivElement | null>(null);
+  const slashMenuPlacement = useSlashMenuFlip(
+    slashMenuElRef,
+    slashMenu && { top: slashMenu.caretTop, bottom: slashMenu.caretBottom },
+    filteredSlashCommands.length,
+  );
 
   const filteredSlashCommandsRef = useRef<SlashCommand[]>(
     filteredSlashCommands,
@@ -814,6 +826,8 @@ export default function TaskDescription({ taskId }: TaskDescriptionProps) {
           query,
           top: coords.top - 2,
           left: coords.left,
+          caretTop: coords.caretTop,
+          caretBottom: coords.caretBottom,
           selectedIndex: isSameQuery ? current.selectedIndex : 0,
         };
       });
@@ -983,6 +997,7 @@ export default function TaskDescription({ taskId }: TaskDescriptionProps) {
       const commands = filteredSlashCommandsRef.current;
       if (event.key === "Escape") {
         event.preventDefault();
+        event.stopPropagation();
         setSlashMenu(null);
         return;
       }
@@ -1170,6 +1185,24 @@ export default function TaskDescription({ taskId }: TaskDescriptionProps) {
     };
   }, [hoveredCodeBlock, updateHoveredCodeBlockFromElement]);
 
+  useEffect(() => {
+    if (!editor || !hoveredCodeBlock) return;
+    const syncAfterEdit = () => {
+      const element = hoveredCodeBlockElementRef.current;
+      if (element?.isConnected) {
+        updateHoveredCodeBlockFromElement(element);
+        return;
+      }
+      hoveredCodeBlockElementRef.current = null;
+      setHoveredCodeBlock(null);
+      setIsCodeLanguageMenuOpen(false);
+    };
+    editor.on("update", syncAfterEdit);
+    return () => {
+      editor.off("update", syncAfterEdit);
+    };
+  }, [editor, hoveredCodeBlock, updateHoveredCodeBlockFromElement]);
+
   const handleEditorMouseMove = useCallback(
     (event: ReactMouseEvent<HTMLElement>) => {
       const target = event.target as HTMLElement;
@@ -1205,9 +1238,10 @@ export default function TaskDescription({ taskId }: TaskDescriptionProps) {
   return (
     <section
       ref={editorShellRef}
+      data-task-action="description"
       aria-label={t("tasks:detail.editor.ariaLabel")}
       className={cn(
-        "kaneo-tiptap-shell group",
+        "kaneo-tiptap-shell group relative",
         isDragActive && "is-drag-active",
       )}
       onDragEnter={handleShellDragEnter}
@@ -1219,7 +1253,10 @@ export default function TaskDescription({ taskId }: TaskDescriptionProps) {
         <div
           role="status"
           aria-live="polite"
-          className="flex items-center gap-2 text-xs text-muted-foreground"
+          className={cn(
+            "absolute right-0 -top-6 flex h-6 items-center gap-2 text-muted-foreground text-xs",
+            saveState === "saved" && "sr-only",
+          )}
         >
           {saveState === "failed"
             ? t("tasks:detail.editor.saveFailed")
@@ -1338,6 +1375,8 @@ export default function TaskDescription({ taskId }: TaskDescriptionProps) {
         <BubbleMenu
           editor={editor}
           className="kaneo-tiptap-bubble"
+          getReferencedVirtualElement={bubbleAnchor}
+          options={bubbleOptions}
           shouldShow={({ editor: activeEditor, from, to }) => {
             if (activeEditor.isActive("embedBlock")) return false;
             if (activeEditor.isActive("image")) return false;
@@ -1345,170 +1384,183 @@ export default function TaskDescription({ taskId }: TaskDescriptionProps) {
             return from !== to;
           }}
         >
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className={cn(
-              "kaneo-tiptap-bubble-btn",
-              editor.isActive("heading", { level: 2 }) &&
-                "bg-accent text-accent-foreground",
-            )}
-            onClick={() =>
-              editor.chain().focus().toggleHeading({ level: 2 }).run()
-            }
-          >
-            <Heading2 className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className={cn(
-              "kaneo-tiptap-bubble-btn",
-              editor.isActive("bulletList") &&
-                "bg-accent text-accent-foreground",
-            )}
-            onClick={() => editor.chain().focus().toggleBulletList().run()}
-          >
-            <List className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className={cn(
-              "kaneo-tiptap-bubble-btn",
-              editor.isActive("taskList") && "bg-accent text-accent-foreground",
-            )}
-            onClick={() => editor.chain().focus().toggleTaskList().run()}
-          >
-            <ListTodo className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className={cn(
-              "kaneo-tiptap-bubble-btn",
-              editor.isActive("orderedList") &&
-                "bg-accent text-accent-foreground",
-            )}
-            onClick={() => editor.chain().focus().toggleOrderedList().run()}
-          >
-            <ListOrdered className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className={cn(
-              "kaneo-tiptap-bubble-btn",
-              editor.isActive("blockquote") &&
-                "bg-accent text-accent-foreground",
-            )}
-            onClick={() => editor.chain().focus().toggleBlockquote().run()}
-          >
-            <Quote className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className={cn(
-              "kaneo-tiptap-bubble-btn",
-              editor.isActive("codeBlock") &&
-                "bg-accent text-accent-foreground",
-            )}
-            onClick={() => editor.chain().focus().toggleCodeBlock().run()}
-          >
-            <Braces className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className="kaneo-tiptap-bubble-btn"
-            onClick={() =>
-              editor.chain().focus().insertTable({ cols: 3, rows: 3 }).run()
-            }
-          >
-            <Table2 className="size-3.5" />
-          </Button>
-          <span className="kaneo-tiptap-bubble-separator" />
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className={cn(
-              "kaneo-tiptap-bubble-btn",
-              editor.isActive("bold") && "bg-accent text-accent-foreground",
-            )}
-            onClick={() => editor.chain().focus().toggleBold().run()}
-          >
-            <Bold className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className={cn(
-              "kaneo-tiptap-bubble-btn",
-              editor.isActive("italic") && "bg-accent text-accent-foreground",
-            )}
-            onClick={() => editor.chain().focus().toggleItalic().run()}
-          >
-            <Italic className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className={cn(
-              "kaneo-tiptap-bubble-btn",
-              editor.isActive("underline") &&
-                "bg-accent text-accent-foreground",
-            )}
-            onClick={() => editor.chain().focus().toggleUnderline().run()}
-          >
-            <UnderlineIcon className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className={cn(
-              "kaneo-tiptap-bubble-btn",
-              editor.isActive("strike") && "bg-accent text-accent-foreground",
-            )}
-            onClick={() => editor.chain().focus().toggleStrike().run()}
-          >
-            <Strikethrough className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className={cn(
-              "kaneo-tiptap-bubble-btn",
-              editor.isActive("code") && "bg-accent text-accent-foreground",
-            )}
-            onClick={() => editor.chain().focus().toggleCode().run()}
-          >
-            <Code className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className={cn(
-              "kaneo-tiptap-bubble-btn",
-              editor.isActive("link") && "bg-accent text-accent-foreground",
-            )}
-            onClick={() => setLink()}
-          >
-            <Link2 className="size-3.5" />
-          </Button>
+          {isEditingLink ? (
+            <BubbleLinkEditor
+              editor={editor}
+              buttonClassName="kaneo-tiptap-bubble-btn"
+              onClose={() => setIsEditingLink(false)}
+            />
+          ) : (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className={cn(
+                  "kaneo-tiptap-bubble-btn",
+                  editor.isActive("heading", { level: 2 }) &&
+                    "bg-accent text-accent-foreground",
+                )}
+                onClick={() =>
+                  editor.chain().focus().toggleHeading({ level: 2 }).run()
+                }
+              >
+                <Heading2 className="size-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className={cn(
+                  "kaneo-tiptap-bubble-btn",
+                  editor.isActive("bulletList") &&
+                    "bg-accent text-accent-foreground",
+                )}
+                onClick={() => editor.chain().focus().toggleBulletList().run()}
+              >
+                <List className="size-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className={cn(
+                  "kaneo-tiptap-bubble-btn",
+                  editor.isActive("taskList") &&
+                    "bg-accent text-accent-foreground",
+                )}
+                onClick={() => editor.chain().focus().toggleTaskList().run()}
+              >
+                <ListTodo className="size-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className={cn(
+                  "kaneo-tiptap-bubble-btn",
+                  editor.isActive("orderedList") &&
+                    "bg-accent text-accent-foreground",
+                )}
+                onClick={() => editor.chain().focus().toggleOrderedList().run()}
+              >
+                <ListOrdered className="size-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className={cn(
+                  "kaneo-tiptap-bubble-btn",
+                  editor.isActive("blockquote") &&
+                    "bg-accent text-accent-foreground",
+                )}
+                onClick={() => editor.chain().focus().toggleBlockquote().run()}
+              >
+                <Quote className="size-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className={cn(
+                  "kaneo-tiptap-bubble-btn",
+                  editor.isActive("codeBlock") &&
+                    "bg-accent text-accent-foreground",
+                )}
+                onClick={() => editor.chain().focus().toggleCodeBlock().run()}
+              >
+                <Braces className="size-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="kaneo-tiptap-bubble-btn"
+                onClick={() =>
+                  editor.chain().focus().insertTable({ cols: 3, rows: 3 }).run()
+                }
+              >
+                <Table2 className="size-3.5" />
+              </Button>
+              <span className="kaneo-tiptap-bubble-separator" />
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className={cn(
+                  "kaneo-tiptap-bubble-btn",
+                  editor.isActive("bold") && "bg-accent text-accent-foreground",
+                )}
+                onClick={() => editor.chain().focus().toggleBold().run()}
+              >
+                <Bold className="size-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className={cn(
+                  "kaneo-tiptap-bubble-btn",
+                  editor.isActive("italic") &&
+                    "bg-accent text-accent-foreground",
+                )}
+                onClick={() => editor.chain().focus().toggleItalic().run()}
+              >
+                <Italic className="size-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className={cn(
+                  "kaneo-tiptap-bubble-btn",
+                  editor.isActive("underline") &&
+                    "bg-accent text-accent-foreground",
+                )}
+                onClick={() => editor.chain().focus().toggleUnderline().run()}
+              >
+                <UnderlineIcon className="size-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className={cn(
+                  "kaneo-tiptap-bubble-btn",
+                  editor.isActive("strike") &&
+                    "bg-accent text-accent-foreground",
+                )}
+                onClick={() => editor.chain().focus().toggleStrike().run()}
+              >
+                <Strikethrough className="size-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className={cn(
+                  "kaneo-tiptap-bubble-btn",
+                  editor.isActive("code") && "bg-accent text-accent-foreground",
+                )}
+                onClick={() => editor.chain().focus().toggleCode().run()}
+              >
+                <Code className="size-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className={cn(
+                  "kaneo-tiptap-bubble-btn",
+                  editor.isActive("link") && "bg-accent text-accent-foreground",
+                )}
+                onClick={setLink}
+              >
+                <Link2 className="size-3.5" />
+              </Button>
+            </>
+          )}
         </BubbleMenu>
       )}
 
@@ -1553,9 +1605,10 @@ export default function TaskDescription({ taskId }: TaskDescriptionProps) {
 
       {editor && canEdit && slashMenu && (
         <div
+          ref={slashMenuElRef}
           className="kaneo-tiptap-slash-menu"
           style={{
-            top: slashMenu.top,
+            ...slashMenuPlacement(slashMenu.top),
             left: slashMenu.left,
             position: "absolute",
           }}
@@ -1595,9 +1648,12 @@ export default function TaskDescription({ taskId }: TaskDescriptionProps) {
                         <span className="kaneo-tiptap-slash-label">
                           {command.label}
                         </span>
-                        {command.shortcut && (
+                        {command.shortcutId && (
                           <span className="kaneo-tiptap-slash-shortcut">
-                            {command.shortcut}
+                            <ShortcutKeys
+                              id={command.shortcutId}
+                              tone="muted"
+                            />
                           </span>
                         )}
                       </button>
@@ -1734,12 +1790,12 @@ export default function TaskDescription({ taskId }: TaskDescriptionProps) {
         }}
       >
         <DialogPopup
-          className="max-w-6xl border-0 bg-transparent p-0 shadow-none before:hidden"
+          className="w-auto max-w-6xl border-0 bg-transparent p-0 shadow-none before:hidden"
           showCloseButton={false}
           bottomStickOnMobile={false}
         >
           {previewImage && (
-            <div className="flex max-h-[90vh] items-center justify-center p-4">
+            <div className="flex max-h-[90vh] items-center justify-center">
               <img
                 src={previewImage.src}
                 alt={previewImage.alt}

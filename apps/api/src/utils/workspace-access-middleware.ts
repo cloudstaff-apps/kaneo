@@ -2,7 +2,21 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { Context, Next } from "hono";
 import { HTTPException } from "hono/http-exception";
 import db, { schema } from "../database";
+import { assertProjectAccess } from "../project-access/assert-project-access";
+import { isProjectAccessRestricted } from "../project-access/is-project-access-restricted";
 import { validateWorkspaceAccess } from "./validate-workspace-access";
+
+type LookupResource =
+  | "project"
+  | "task"
+  | "label"
+  | "labelDeletion"
+  | "timeEntry"
+  | "activity"
+  | "comment"
+  | "column"
+  | "workflowRule"
+  | "customField";
 
 type WorkspaceIdSource =
   | { type: "query"; key: string }
@@ -10,17 +24,9 @@ type WorkspaceIdSource =
   | { type: "param"; key: string }
   | {
       type: "lookup";
-      resource:
-        | "project"
-        | "task"
-        | "label"
-        | "timeEntry"
-        | "activity"
-        | "comment"
-        | "column"
-        | "workflowRule"
-        | "customField";
+      resource: LookupResource;
       idKey: string;
+      projectParam?: string;
     }
   | {
       type: "lookupMany";
@@ -28,9 +34,28 @@ type WorkspaceIdSource =
       idKey: string;
     };
 
+const WORKSPACE_NOT_FOUND = "Workspace not found";
+const TASKS_NOT_FOUND = "No tasks found";
+
+const RESOURCE_NOT_FOUND: Record<LookupResource, string> = {
+  project: "Project not found",
+  task: "Task not found",
+  label: "Label not found",
+  labelDeletion: "Label not found",
+  timeEntry: "Time entry not found",
+  activity: "Activity not found",
+  comment: "Comment not found",
+  column: "Column not found",
+  workflowRule: "Workflow rule not found",
+  customField: "Custom field not found",
+};
+
 type WorkspaceAccessMiddlewareConfig = {
   sources: WorkspaceIdSource[];
+  requireFullProjectAccessForWorkspaceLabel?: boolean;
 };
+
+type ResourceScope = { workspaceId: string; projectId: string | null };
 
 async function readJsonObjectBody(
   c: Context,
@@ -53,6 +78,8 @@ export function workspaceAccessMiddleware(
     }
 
     let workspaceId: string | null = null;
+    let projectIds: string[] = [];
+    let notFoundMessage = WORKSPACE_NOT_FOUND;
 
     for (const source of config.sources) {
       if (source.type === "query") {
@@ -73,7 +100,17 @@ export function workspaceAccessMiddleware(
         // handler acted on another (`{"taskId": "<someone else's>"}`).
         const id = c.req.param(source.idKey) || idFromBody;
         if (id) {
-          workspaceId = await lookupWorkspaceId(source.resource, id);
+          notFoundMessage = RESOURCE_NOT_FOUND[source.resource];
+          const scope = await lookupScope(source.resource, id);
+          if (
+            !scope ||
+            (source.projectParam !== undefined &&
+              scope.projectId !== c.req.param(source.projectParam))
+          ) {
+            throw new HTTPException(404, { message: notFoundMessage });
+          }
+          workspaceId = scope.workspaceId;
+          projectIds = scope.projectId ? [scope.projectId] : [];
         }
       } else if (source.type === "lookupMany") {
         const body = await readJsonObjectBody(c);
@@ -83,8 +120,12 @@ export function workspaceAccessMiddleware(
             (id): id is string => typeof id === "string",
           );
           if (taskIds.length > 0) {
+            notFoundMessage = TASKS_NOT_FOUND;
             const tasks = await db
-              .select({ workspaceId: schema.projectTable.workspaceId })
+              .select({
+                workspaceId: schema.projectTable.workspaceId,
+                projectId: schema.projectTable.id,
+              })
               .from(schema.taskTable)
               .innerJoin(
                 schema.projectTable,
@@ -95,7 +136,7 @@ export function workspaceAccessMiddleware(
               ...new Set(tasks.map((task) => task.workspaceId)),
             ];
             if (workspaceIds.length === 0) {
-              throw new HTTPException(404, { message: "No tasks found" });
+              throw new HTTPException(404, { message: notFoundMessage });
             }
             if (workspaceIds.length > 1) {
               throw new HTTPException(400, {
@@ -103,6 +144,7 @@ export function workspaceAccessMiddleware(
               });
             }
             workspaceId = workspaceIds[0] ?? null;
+            projectIds = [...new Set(tasks.map((task) => task.projectId))];
           }
         }
       }
@@ -121,7 +163,19 @@ export function workspaceAccessMiddleware(
     const apiKey = c.get("apiKey");
     const apiKeyId = apiKey?.id;
 
-    await validateWorkspaceAccess(userId, workspaceId, apiKeyId);
+    await validateWorkspaceAccess(userId, workspaceId, apiKeyId, {
+      notFoundMessage,
+    });
+    await assertProjectAccess(userId, projectIds);
+    if (
+      config.requireFullProjectAccessForWorkspaceLabel &&
+      projectIds.length === 0 &&
+      (await isProjectAccessRestricted(workspaceId, userId))
+    ) {
+      throw new HTTPException(403, {
+        message: "Full project access is required to change a workspace label",
+      });
+    }
 
     c.set("workspaceId", workspaceId);
 
@@ -129,187 +183,218 @@ export function workspaceAccessMiddleware(
   };
 }
 
-async function lookupWorkspaceId(
-  resource:
-    | "project"
-    | "task"
-    | "label"
-    | "timeEntry"
-    | "activity"
-    | "comment"
-    | "column"
-    | "workflowRule"
-    | "customField",
+async function lookupScope(
+  resource: LookupResource,
   id: string,
-): Promise<string | null> {
-  try {
-    switch (resource) {
-      case "project": {
-        const [project] = await db
-          .select({ workspaceId: schema.projectTable.workspaceId })
-          .from(schema.projectTable)
-          .where(eq(schema.projectTable.id, id))
-          .limit(1);
-        return project?.workspaceId || null;
-      }
-
-      case "task": {
-        const [task] = await db
-          .select({
-            workspaceId: schema.projectTable.workspaceId,
-          })
-          .from(schema.taskTable)
-          .innerJoin(
-            schema.projectTable,
-            eq(schema.taskTable.projectId, schema.projectTable.id),
-          )
-          .where(eq(schema.taskTable.id, id))
-          .limit(1);
-        return task?.workspaceId || null;
-      }
-
-      case "label": {
-        const [label] = await db
-          .select({
-            workspaceId: schema.labelTable.workspaceId,
-            taskId: schema.labelTable.taskId,
-            taskWorkspaceId: schema.projectTable.workspaceId,
-          })
-          .from(schema.labelTable)
-          .leftJoin(
-            schema.taskTable,
-            eq(schema.labelTable.taskId, schema.taskTable.id),
-          )
-          .leftJoin(
-            schema.projectTable,
-            eq(schema.taskTable.projectId, schema.projectTable.id),
-          )
-          .where(eq(schema.labelTable.id, id))
-          .limit(1);
-        // Older releases allowed inconsistent label/task references. Never use
-        // such a row to authorize reads, mutations or external provider sync.
-        if (label?.taskId && label.taskWorkspaceId !== label.workspaceId) {
-          return null;
-        }
-        return label?.workspaceId || null;
-      }
-
-      case "timeEntry": {
-        const [timeEntry] = await db
-          .select({
-            workspaceId: schema.projectTable.workspaceId,
-          })
-          .from(schema.timeEntryTable)
-          .innerJoin(
-            schema.taskTable,
-            eq(schema.timeEntryTable.taskId, schema.taskTable.id),
-          )
-          .innerJoin(
-            schema.projectTable,
-            eq(schema.taskTable.projectId, schema.projectTable.id),
-          )
-          .where(eq(schema.timeEntryTable.id, id))
-          .limit(1);
-        return timeEntry?.workspaceId || null;
-      }
-
-      case "activity": {
-        const [activity] = await db
-          .select({
-            workspaceId: schema.projectTable.workspaceId,
-          })
-          .from(schema.activityTable)
-          .innerJoin(
-            schema.taskTable,
-            eq(schema.activityTable.taskId, schema.taskTable.id),
-          )
-          .innerJoin(
-            schema.projectTable,
-            eq(schema.taskTable.projectId, schema.projectTable.id),
-          )
-          .where(eq(schema.activityTable.id, id))
-          .limit(1);
-        return activity?.workspaceId || null;
-      }
-
-      case "comment": {
-        const [comment] = await db
-          .select({
-            workspaceId: schema.projectTable.workspaceId,
-          })
-          .from(schema.activityTable)
-          .innerJoin(
-            schema.taskTable,
-            eq(schema.activityTable.taskId, schema.taskTable.id),
-          )
-          .innerJoin(
-            schema.projectTable,
-            eq(schema.taskTable.projectId, schema.projectTable.id),
-          )
-          .where(
-            and(
-              eq(schema.activityTable.id, id),
-              eq(schema.activityTable.type, "comment"),
-            ),
-          )
-          .limit(1);
-        return comment?.workspaceId || null;
-      }
-
-      case "column": {
-        const [column] = await db
-          .select({
-            workspaceId: schema.projectTable.workspaceId,
-          })
-          .from(schema.columnTable)
-          .innerJoin(
-            schema.projectTable,
-            eq(schema.columnTable.projectId, schema.projectTable.id),
-          )
-          .where(eq(schema.columnTable.id, id))
-          .limit(1);
-        return column?.workspaceId || null;
-      }
-
-      case "workflowRule": {
-        const [workflowRule] = await db
-          .select({
-            workspaceId: schema.projectTable.workspaceId,
-          })
-          .from(schema.workflowRuleTable)
-          .innerJoin(
-            schema.projectTable,
-            eq(schema.workflowRuleTable.projectId, schema.projectTable.id),
-          )
-          .where(eq(schema.workflowRuleTable.id, id))
-          .limit(1);
-        return workflowRule?.workspaceId || null;
-      }
-
-      case "customField": {
-        const [field] = await db
-          .select({
-            workspaceId: schema.projectTable.workspaceId,
-          })
-          .from(schema.customFieldDefinitionTable)
-          .innerJoin(
-            schema.projectTable,
-            eq(
-              schema.customFieldDefinitionTable.projectId,
-              schema.projectTable.id,
-            ),
-          )
-          .where(eq(schema.customFieldDefinitionTable.id, id))
-          .limit(1);
-        return field?.workspaceId || null;
-      }
-
-      default:
-        return null;
+): Promise<ResourceScope | null> {
+  switch (resource) {
+    case "project": {
+      const [project] = await db
+        .select({
+          workspaceId: schema.projectTable.workspaceId,
+          projectId: schema.projectTable.id,
+        })
+        .from(schema.projectTable)
+        .where(eq(schema.projectTable.id, id))
+        .limit(1);
+      return project ?? null;
     }
-  } catch (error) {
-    console.error(`Error looking up workspaceId for ${resource}:`, error);
-    return null;
+
+    case "task": {
+      const [task] = await db
+        .select({
+          workspaceId: schema.projectTable.workspaceId,
+          projectId: schema.projectTable.id,
+        })
+        .from(schema.taskTable)
+        .innerJoin(
+          schema.projectTable,
+          eq(schema.taskTable.projectId, schema.projectTable.id),
+        )
+        .where(eq(schema.taskTable.id, id))
+        .limit(1);
+      return task ?? null;
+    }
+
+    case "label": {
+      const [label] = await db
+        .select({
+          workspaceId: schema.labelTable.workspaceId,
+          taskId: schema.labelTable.taskId,
+          taskWorkspaceId: schema.projectTable.workspaceId,
+          taskProjectId: schema.projectTable.id,
+        })
+        .from(schema.labelTable)
+        .leftJoin(
+          schema.taskTable,
+          eq(schema.labelTable.taskId, schema.taskTable.id),
+        )
+        .leftJoin(
+          schema.projectTable,
+          eq(schema.taskTable.projectId, schema.projectTable.id),
+        )
+        .where(eq(schema.labelTable.id, id))
+        .limit(1);
+      const labelOutsideTaskWorkspace =
+        label?.taskId && label.taskWorkspaceId !== label.workspaceId;
+      if (labelOutsideTaskWorkspace || !label?.workspaceId) return null;
+      return {
+        workspaceId: label.workspaceId,
+        projectId: label.taskProjectId ?? null,
+      };
+    }
+
+    case "labelDeletion": {
+      const label = await lookupScope("label", id);
+      if (label) return label;
+      const [pending] = await db
+        .select({
+          workspaceId: schema.labelDeletionTable.workspaceId,
+          taskWorkspaceId: schema.projectTable.workspaceId,
+          projectId: schema.projectTable.id,
+        })
+        .from(schema.labelDeletionTable)
+        .innerJoin(
+          schema.taskTable,
+          eq(schema.labelDeletionTable.taskId, schema.taskTable.id),
+        )
+        .innerJoin(
+          schema.projectTable,
+          eq(schema.taskTable.projectId, schema.projectTable.id),
+        )
+        .where(
+          and(
+            eq(schema.labelDeletionTable.id, id),
+            eq(schema.labelDeletionTable.deletionId, id),
+          ),
+        )
+        .limit(1);
+      if (
+        !pending?.workspaceId ||
+        pending.workspaceId !== pending.taskWorkspaceId
+      )
+        return null;
+      return { workspaceId: pending.workspaceId, projectId: pending.projectId };
+    }
+
+    case "timeEntry": {
+      const [timeEntry] = await db
+        .select({
+          workspaceId: schema.projectTable.workspaceId,
+          projectId: schema.projectTable.id,
+        })
+        .from(schema.timeEntryTable)
+        .innerJoin(
+          schema.taskTable,
+          eq(schema.timeEntryTable.taskId, schema.taskTable.id),
+        )
+        .innerJoin(
+          schema.projectTable,
+          eq(schema.taskTable.projectId, schema.projectTable.id),
+        )
+        .where(eq(schema.timeEntryTable.id, id))
+        .limit(1);
+      return timeEntry ?? null;
+    }
+
+    case "activity": {
+      const [activity] = await db
+        .select({
+          workspaceId: schema.projectTable.workspaceId,
+          projectId: schema.projectTable.id,
+        })
+        .from(schema.activityTable)
+        .innerJoin(
+          schema.taskTable,
+          eq(schema.activityTable.taskId, schema.taskTable.id),
+        )
+        .innerJoin(
+          schema.projectTable,
+          eq(schema.taskTable.projectId, schema.projectTable.id),
+        )
+        .where(eq(schema.activityTable.id, id))
+        .limit(1);
+      return activity ?? null;
+    }
+
+    case "comment": {
+      const [comment] = await db
+        .select({
+          workspaceId: schema.projectTable.workspaceId,
+          projectId: schema.projectTable.id,
+        })
+        .from(schema.activityTable)
+        .innerJoin(
+          schema.taskTable,
+          eq(schema.activityTable.taskId, schema.taskTable.id),
+        )
+        .innerJoin(
+          schema.projectTable,
+          eq(schema.taskTable.projectId, schema.projectTable.id),
+        )
+        .where(
+          and(
+            eq(schema.activityTable.id, id),
+            eq(schema.activityTable.type, "comment"),
+          ),
+        )
+        .limit(1);
+      return comment ?? null;
+    }
+
+    case "column": {
+      const [column] = await db
+        .select({
+          workspaceId: schema.projectTable.workspaceId,
+          projectId: schema.projectTable.id,
+        })
+        .from(schema.columnTable)
+        .innerJoin(
+          schema.projectTable,
+          eq(schema.columnTable.projectId, schema.projectTable.id),
+        )
+        .where(eq(schema.columnTable.id, id))
+        .limit(1);
+      return column ?? null;
+    }
+
+    case "workflowRule": {
+      const [workflowRule] = await db
+        .select({
+          workspaceId: schema.projectTable.workspaceId,
+          projectId: schema.projectTable.id,
+        })
+        .from(schema.workflowRuleTable)
+        .innerJoin(
+          schema.projectTable,
+          eq(schema.workflowRuleTable.projectId, schema.projectTable.id),
+        )
+        .where(eq(schema.workflowRuleTable.id, id))
+        .limit(1);
+      return workflowRule ?? null;
+    }
+
+    case "customField": {
+      const [field] = await db
+        .select({
+          workspaceId: schema.projectTable.workspaceId,
+          projectId: schema.projectTable.id,
+        })
+        .from(schema.customFieldDefinitionTable)
+        .innerJoin(
+          schema.projectTable,
+          eq(
+            schema.customFieldDefinitionTable.projectId,
+            schema.projectTable.id,
+          ),
+        )
+        .where(eq(schema.customFieldDefinitionTable.id, id))
+        .limit(1);
+      return field ?? null;
+    }
+
+    default:
+      return null;
   }
 }
 
@@ -355,6 +440,18 @@ export const workspaceAccess = {
         { type: "lookup", resource: "label", idKey },
         { type: "query", key: "workspaceId" },
       ],
+    }),
+
+  fromLabelDeletion: (idKey = "id") =>
+    workspaceAccessMiddleware({
+      sources: [{ type: "lookup", resource: "labelDeletion", idKey }],
+      requireFullProjectAccessForWorkspaceLabel: true,
+    }),
+
+  fromLabelForUpdate: (idKey = "id") =>
+    workspaceAccessMiddleware({
+      sources: [{ type: "lookup", resource: "label", idKey }],
+      requireFullProjectAccessForWorkspaceLabel: true,
     }),
 
   fromTimeEntry: (idKey = "id") =>
